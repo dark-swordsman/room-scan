@@ -28,8 +28,14 @@ FLIP = np.diag([1., -1., -1.])         # OpenXR camera axes -> image axes
 raw = (a.dir/'video.mp4').read_bytes(); i = raw.find(b'#VV1NSC0PET1ME2#'); n, = struct.unpack('<I', raw[i+28:i+32])
 ft = np.array(struct.unpack(f'<{n}Q', raw[i+32:i+32+8*n]))/1e9
 rows = np.array([[float(x) for x in l.split('scanpose ')[1].split()] for l in open(a.dir/'poses.txt') if 'scanpose ' in l])
+win = re.search(r'scanrec start \d+ (\d+) (\d+)', (a.dir/'poses.txt').read_text())
+if win:                                # Record button: leave out the countdown before and the menu after
+    t0, t1 = (int(x)/1e9 for x in win.groups()); inside = np.flatnonzero((ft > t0+.15) & (ft < t1-.1))
+    if len(inside) < 20: raise SystemExit(f'Only {len(inside)} video frames fall inside the recording')
+    first = inside[0]; ft = ft[inside]
+else: first = 0
 pt = (rows[:, 0] + rows[:, 1])/1e9; o = np.argsort(pt); pt, rows = pt[o], rows[o]
-say(f'{n} video frames over {ft[-1]-ft[0]:.1f}s, {len(rows)} head positions; tracked {rows[:,2].mean():.0%}')
+say(f'{len(ft)} of {n} video frames over {ft[-1]-ft[0]:.1f}s, {len(rows)} head positions; tracked {rows[:,2].mean():.0%}')
 def pose(t, e):
     """eye position and rotation (image axes -> room) at times t"""
     t = np.clip(t, pt[0], pt[-1]); j = np.clip(np.searchsorted(pt, t), 1, len(pt)-1); w = ((t - pt[j-1])/(pt[j] - pt[j-1]))[:, None]
@@ -39,8 +45,8 @@ def pose(t, e):
     return P[j-1]*(1-w) + P[j]*w, R@FLIP
 
 # ---- 2. frames, shrunk by averaging (this is also the denoiser)
-want = np.unique(np.searchsorted(ft, np.arange(ft[0], ft[-1], 1/a.fps)).clip(0, n-1)); s = a.scale; w, h = W//s, H//s
-sel = '+'.join(f'eq(n,{k})' for k in want)
+want = np.unique(np.searchsorted(ft, np.arange(ft[0], ft[-1], 1/a.fps)).clip(0, len(ft)-1)); s = a.scale; w, h = W//s, H//s
+sel = '+'.join(f'eq(n,{k+first})' for k in want)
 buf = sp.run(['ffmpeg', '-v', 'error', '-i', a.dir/'video.mp4', '-vf', f"select='{sel}',format=gray,scale={2*w}:{h}:flags=area", '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
 im = np.frombuffer(buf, 'u1').reshape(-1, h, 2*w); im = np.stack([im[:, :, :w], im[:, :, w:]], 1); N = len(im); tt = ft[want[:N]]
 say(f'{N} frames at {w}x{h} per eye')
