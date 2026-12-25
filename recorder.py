@@ -35,12 +35,12 @@ def process():
             if n < secs*20: raise RuntimeError(f'only {n} head positions')
             tell('building the 3D scan'); t = time.time()
             with open(d/'scan.log', 'w') as f:
-                p = sp.run(['nice', HERE/'.venv/bin/python', HERE/'scan.py', d, '--fps', str(fps)], stdout=f, stderr=sp.STDOUT, timeout=600)
+                p = sp.run(['nice', HERE/'.venv/bin/python', HERE/'scan.py', d, '--fps', str(fps[0]), '--scale', str(fps[1])], stdout=f, stderr=sp.STDOUT, timeout=600)
                 if p.returncode == 0: sp.run(['nice', HERE/'.venv/bin/python', HERE/'check.py', d/'room.ply'], stdout=f, stderr=sp.STDOUT, timeout=120)
             text = (d/'scan.log').read_text(); log(text)
             if p.returncode: raise RuntimeError('scan failed, see scan.log')
-            pts = re.search(r'(\d+) points kept', text)[1]; err = re.search(r'error median ([\d.]+)px', text)[1]
-            tell(f'done in {time.time()-t:.0f} s: {int(pts):,} points, match error {err} px')
+            pts = re.search(r'(\d+) points kept', text)[1]; err = re.search(r'error median ([\d.]+)px', text)
+            tell(f'done in {time.time()-t:.0f} s: {int(pts):,} points' + (f', match error {err[1]} px' if err else ''))
             if '--no-open' not in sys.argv:
                 env = {k: v for k, v in os.environ.items() if k != 'ELECTRON_RUN_AS_NODE'}
                 sp.Popen(['systemd-run', '--user', '--quiet', '--collect', '/usr/lib/firefox/firefox', '--new-tab', f'file://{d}/room-3d.html'], env=env)
@@ -56,11 +56,11 @@ def follow():
             first = first and l.startswith('---')
             if 'scanbox ' in l: box = l
             if 'scanrec start ' in l:
-                v = l.split('scanrec start ')[1].split(); secs = int(v[0]); fps = min(30, max(5, int(v[3]))) if len(v) > 3 else 10; name = time.strftime('%Y%m%d-%H%M%S'); d = HERE/'scans'/name; d.mkdir(parents=True); tmp = TMP % name
+                v = l.split('scanrec start ')[1].split(); secs = int(v[0]); fps = min(60, max(5, int(v[3]))) if len(v) > 3 else 10; scale = min(8, max(2, int(v[4]))) if len(v) > 4 else 4; name = time.strftime('%Y%m%d-%H%M%S'); d = HERE/'scans'/name; d.mkdir(parents=True); tmp = TMP % name
                 # starts during the countdown; scan.py cuts that part off by its time stamps
                 rec = sp.Popen(['adb', '-s', serial, 'shell', f'screenrecord --size 3664x1920 --bit-rate 120000000 --time-limit {secs+4} {tmp}'], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
                 if box: (d/'box.txt').write_text(box)
-                cur = d, tmp, rec, secs, fps, open(d/'poses.txt', 'w'); tell(f'recording {secs} s')
+                cur = d, tmp, rec, secs, (fps, scale), open(d/'poses.txt', 'w'); tell(f'recording {secs} s')
             if cur:
                 d, tmp, rec, secs, fps, f = cur
                 if 'scanpose ' in l or 'scanrec ' in l: f.write(l)

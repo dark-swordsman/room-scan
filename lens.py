@@ -13,4 +13,4 @@ if __name__ == '__main__':
     for i, (train, th, l, tests) in enumerate(res):
         print('ALL TOGETHER' if i == 0 else f'without {jobs[i][1][0].split("/")[-2]}', summary(th, l))
         for x, (t2, l2) in zip(jobs[i][1], tests): print('   used on', x.split('/')[-2], f'error median {np.median(l2):.2f}px, {(l2<6).mean():.0%} within 6px, clock {t2[5]*1000:.1f} ms')
-    json.dump({'lens': res[0][1][:5].tolist(), 'from': [x.split('/')[-2] for x in f]}, open(pathlib.Path(__file__).parent/'lens.json', 'w'))
+    json.dump({'clock_ms': round(res[0][1][5]*1000, 1), 'lens': res[0][1][:5].tolist(), 'from': [x.split('/')[-2] for x in f]}, open(pathlib.Path(__file__).parent/'lens.json', 'w'))

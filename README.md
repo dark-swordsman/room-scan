@@ -8,7 +8,7 @@ Makes a 3D point cloud of a room from the Quest 2's passthrough view, using a sc
 2. Set the length (20 s by default) and press Record. After a 3 second countdown the controllers buzz and the room fills the view. Move slowly, sideways as well as turning. They buzz again at the end. B cancels.
 3. The scan opens in Firefox by itself; the Debug page shows progress and the result. Everything is kept in `scans/<time>/`: `room-3d.html`, `room.ply` (Blender, MeshLab), `scan.log`, the video and the head positions.
 
-Set "Frames per second" (5 to 30, piano5 or later) on the same page for how many frames the scan uses.
+Set "Frames per second" (5 to 30, piano5 or later) on the same page for how many frames the scan uses. "Resolution" (piano6 or later) sets the picture size per side. Both only affect the processing: the video always keeps every frame at full size, so one recording can be redone with any setting.
 
 Line up two scans: `.venv/bin/python match.py scans/<saved>/room.ply scans/<new>/room.ply`. It prints how far the new one is from the saved one. `--blind 5` turns and moves the new scan by random amounts first, to test it.
 

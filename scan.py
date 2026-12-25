@@ -8,7 +8,7 @@ from core import LENS0, W, H, Poses, Tracks, project, ray, summary
 ap = argparse.ArgumentParser(); ap.add_argument('dir', type=pathlib.Path)
 ap.add_argument('--fps', type=float, default=10); ap.add_argument('--scale', type=int, default=4)
 ap.add_argument('--views', type=int, default=3); ap.add_argument('--voxel', type=float, default=.01)
-ap.add_argument('--max-frames', type=int, default=600); ap.add_argument('--far', type=float, default=8, help='metres'); ap.add_argument('--tol', type=float, default=.015, help='how closely frames must agree on a distance'); ap.add_argument('--out', default=''); ap.add_argument('--fit-lens', action='store_true', help='measure the lens again instead of using lens.json'); ap.add_argument('--planes', type=int, default=0, help='distances to test per pixel; 0 = 512/scale'); ap.add_argument('--clock', type=float, help='known clock offset in ms: skips finding details'); ap.add_argument('--part', type=float, nargs=2, metavar=('START', 'SECONDS'), help='use only this part of the recording'); ap.add_argument('--tracks-only', action='store_true'); a = ap.parse_args(); T0 = time.time()
+ap.add_argument('--max-frames', type=int, default=0, help='0 = what fits in graphics memory'); ap.add_argument('--far', type=float, default=8, help='metres'); ap.add_argument('--tol', type=float, default=.015, help='how closely frames must agree on a distance'); ap.add_argument('--out', default=''); ap.add_argument('--fit-lens', action='store_true', help='measure the lens again instead of using lens.json'); ap.add_argument('--planes', type=int, default=0, help='distances to test per pixel; 0 = 512/scale'); ap.add_argument('--clock', type=float, help='known clock offset in ms: skips finding details'); ap.add_argument('--part', type=float, nargs=2, metavar=('START', 'SECONDS'), help='use only this part of the recording'); ap.add_argument('--tracks-only', action='store_true'); a = ap.parse_args(); T0 = time.time()
 say = lambda *m: print(f'[{time.time()-T0:5.1f}s]', *m, flush=True)
 
 # ---- 1. times and head positions, both on the headset's boot clock
@@ -26,12 +26,14 @@ say(f'{len(ft)} of {n} video frames over {ft[-1]-ft[0]:.1f}s, {len(rows)} head p
 
 # ---- 2. frames, shrunk by averaging (this is also the denoiser)
 if a.part: x = np.flatnonzero((ft >= ft[0]+a.part[0])&(ft < ft[0]+sum(a.part))); first += x[0]; ft = ft[x]
+a.max_frames = a.max_frames or min(900, 40*a.scale**2)
+if a.scale > 4 and a.clock is None: a.clock = json.loads((pathlib.Path(__file__).parent/'lens.json').read_text())['clock_ms']   # too small to find details
 fps = min(a.fps, a.max_frames/(ft[-1]-ft[0]))
 if fps < a.fps: say(f'using {fps:.1f} frames a second instead of {a.fps:g}, to stay under {a.max_frames} frames')
 want = np.unique(np.searchsorted(ft, np.arange(ft[0], ft[-1], 1/fps)).clip(0, len(ft)-1)); s = a.scale; w, h = W//s, H//s
 def either(x): return x[0] if len(x) == 1 else f'({either(x[:len(x)//2])}+{either(x[len(x)//2:])})'
 sel = either([f'eq(n,{k+first})' for k in want])   # nested in halves: ffmpeg rejects a flat sum of over 100
-buf = sp.run(['ffmpeg', '-v', 'error', '-i', a.dir/'video.mp4', '-vf', f"select='{sel}',format=gray,scale={2*w}:{h}:flags=area", '-fps_mode', 'passthrough', '-frames:v', str(len(want)), '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+buf = sp.run(['ffmpeg', '-v', 'error', '-i', a.dir/'video.mp4', '-vf', f"select='{sel}',format=gray,split[a][b];[a]crop={w*s}:{h*s}:0:0[x];[b]crop={w*s}:{h*s}:{W}:0[y];[x][y]hstack,scale={2*w}:{h}:flags=area", '-fps_mode', 'passthrough', '-frames:v', str(len(want)), '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
 im = np.frombuffer(buf, 'u1').reshape(-1, h, 2*w); im = np.stack([im[:, :, :w], im[:, :, w:]], 1); N = len(im); tt = ft[want[:N]]
 say(f'{N} frames at {w}x{h} per eye')
 yy, xx = np.mgrid[:h, :w]; U, V = (xx+.5)*s-.5, (yy+.5)*s-.5
