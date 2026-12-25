@@ -49,7 +49,8 @@ class Stream:
         s.note, s.serial, s.gap = note, serial, 1e9/rate; s.lens = json.loads((find.HERE/'lens.json').read_text())['lens']; s.poses = {}; s.newest = 0; s.fov = []; s.window = [0, float('inf')]; s.ended = threading.Event(); s.cancelled = False
         s.out = queue.Queue(); s.seen = s.unread = s.late = s.behind = 0; s.begin_wall = None; threading.Thread(target=s.listen, daemon=True).start()
         s.rec = sp.Popen(['adb', '-s', serial, 'exec-out', f'screenrecord --output-format=h264 --size 3664x1920 --bit-rate {bitrate} --time-limit 0 -'], stdout=sp.PIPE, stderr=sp.DEVNULL)
-        s.dec = sp.Popen(['ffmpeg', '-v', 'error', '-fflags', 'nobuffer', '-flags', 'low_delay', '-probesize', '4096', '-analyzeduration', '0', '-hwaccel', 'cuda', '-f', 'h264', '-i', '-', '-vf', f'scale={2*w}:{h}:flags=area,format=gbrp', '-fps_mode', 'passthrough', '-flush_packets', '1', '-f', 'rawvideo', '-'], stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(folder/'ffmpeg.log', 'w'))
+        # no '-fflags nobuffer': it drops the first picture, and the headset sends the next complete one only after 900
+        s.dec = sp.Popen(['ffmpeg', '-v', 'error', '-flags', 'low_delay', '-probesize', '4096', '-analyzeduration', '0', '-hwaccel', 'cuda', '-f', 'h264', '-i', '-', '-vf', f'scale={2*w}:{h}:flags=area,format=gbrp', '-fps_mode', 'passthrough', '-flush_packets', '1', '-f', 'rawvideo', '-'], stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(folder/'ffmpeg.log', 'w'))
         s.keep = open(folder/'video.h264', 'wb'); threading.Thread(target=s.pump, daemon=True).start(); threading.Thread(target=s.decode, daemon=True).start()
     def listen(s):
         for l in sys.stdin:

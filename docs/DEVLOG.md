@@ -19,6 +19,10 @@ Raw material for a write-up or video. Numbers come from the test notes; "simulat
 12. **First live try on the headset.** It found the room, but slowly: the frame number strip disappeared on bright walls, so 6 of 10 pictures could not be used. Fixed with a black background behind the strip.
 13. **dark: paint the room, not the view.** The first progress display was a grid around the head. Now the PC measures surfaces while recording and the headset paints them in blue, fixed in the room, brighter where better measured. Blue leaks into red by only 3% on the real headset (1 step for every 36). Simulated: paint about 55 ms after a picture arrives.
 
+14. **First full-space recording.** 4 minutes 8 seconds, 165 square metres painted, 62,000 details, saved as the new room. Finding it took 1.8 s of looking.
+15. **The 16 second mystery.** Every live run waited 16 s before the first picture. A "low delay" decoder flag threw away the very first picture, and the headset only sends the next complete one 900 frames later. Found by replaying the real video at normal speed; the simulation had hidden it by sending complete pictures every second. Also means the first 13 s of recording 14 were not measured, though they are in the saved video.
+16. **Cross-check.** The piano was marked by hand in two different sessions. Carried over through the found room, the two marks agree within about 1 cm.
+
 ## Things that surprised us
 
 - The screen recording runs at 45 frames a second, but the cameras only give 30: every third frame is a repeat, moved to fit the head. Found by comparing camera grain.

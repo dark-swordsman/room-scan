@@ -12,7 +12,7 @@ for e in (0, 1):
     q = ray([*L, e], (xx+.5)*4-.5, (yy+.5)*4-.5); z = np.maximum(q[..., 2], 1e-3); tl, tr = (l, r) if e == 0 else (-r, -l); nx = (q[..., 0]/z-tl)/(tr-tl)*2-1; ny = (-q[..., 1]/z-u)/(d-u)*2-1; eyes.append((q, nx, ny, (np.abs(nx) < 1)&(np.abs(ny) < 1)))
 idx = np.abs(pt[None]-(ft[:, None]+.014)).argmin(1)
 dec = sp.Popen(['ffmpeg', '-v', 'error', '-i', src/'video.mp4', '-vf', f'scale={2*w}:{h}:flags=area,format=gbrp', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], stdout=sp.PIPE)
-enc = sp.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gbrp', '-s', f'{2*w}x{h}', '-r', '45', '-i', '-', '-vf', 'scale=3664:1920:flags=bilinear,format=yuv420p', '-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-bf', '0', '-g', '45', '-b:v', rate, '-maxrate', rate, '-bufsize', rate, '-f', 'h264', out/'stream.h264'], stdin=sp.PIPE)
+enc = sp.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gbrp', '-s', f'{2*w}x{h}', '-r', '45', '-i', '-', '-vf', 'scale=3664:1920:flags=bilinear,format=yuv420p', '-c:v', 'h264_nvenc', '-preset', 'p1', '-tune', 'ull', '-bf', '0', '-g', '900', '-b:v', rate, '-maxrate', rate, '-bufsize', rate, '-f', 'h264', out/'stream.h264'], stdin=sp.PIPE)
 for k in range(n):
     f = np.frombuffer(dec.stdout.read(6*w*h), 'u1').reshape(3, h, 2*w).copy(); v = code(int(idx[k]))
     for e, (q, nx, ny, inside) in enumerate(eyes):
