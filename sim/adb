@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Stand-in for adb, playing back what sim/make.py made. SIM = its folder, SIM_OUT = file for what is sent to the headset."""
+import json, os, sys, time
+a = sys.argv[1:]; D = os.environ['SIM']; info = json.load(open(D+'/info.json')); note = lambda m: print(f'{time.time():.3f} {m}', file=open(os.environ['SIM_OUT'], 'a'))
+if a[0] == 'devices': print('List\n192.0.2.10:1\tdevice'); sys.exit()
+a = a[2:]
+if a[0] == 'logcat':
+    print('--------- beginning of main', flush=True); time.sleep(1); T = time.time(); note('start')
+    for l in open(D+'/log.txt'):
+        t, l = l.split(' ', 1); d = float(t)-(time.time()-T)
+        if d > 0: sys.stdout.flush(); time.sleep(d)
+        sys.stdout.write(l)
+    sys.stdout.flush(); note('stop'); time.sleep(60)
+elif a[0] == 'exec-out':
+    b = open(D+'/stream.h264', 'rb').read(); n = int(info['duration']*45); T = time.time()+max(0, info['lead'])+.1
+    for k in range(n):
+        d = T+k/45-time.time()
+        if d > 0: time.sleep(d)
+        try: sys.stdout.buffer.write(b[len(b)*k//n:len(b)*(k+1)//n]); sys.stdout.flush()
+        except BrokenPipeError: sys.exit()
+elif a[0] == 'shell' and len(a) == 1:
+    for l in sys.stdin: note(l.strip())
+elif a[0] == 'shell': note(' '.join(a[1:]))

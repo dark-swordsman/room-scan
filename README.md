@@ -14,12 +14,24 @@ Line up two scans: `.venv/bin/python match.py scans/<saved>/room.ply scans/<new>
 
 Measure the lens again: `.venv/bin/python lens.py scans/<time> scans/<time>`. It writes `lens.json`, which `scan.py` uses.
 
-### Put the piano box back after a restart (piano7 or later)
+Record for as long as you like: switch on "Stop by hand" (piano8 or later) and press A when done, up to 5 minutes. Long recordings use fewer frames a second, to fit in graphics memory.
 
-1. Once: Debug > Record the whole room (30 s, floor and walls), then Mark the piano, then Debug > Save as my room. Don't restart the app in between.
-2. After a restart: Debug > Find my room, and look around slowly for 5 seconds. About 10 seconds later the controllers buzz and the box moves to the piano.
+### Put the piano box back after a restart (piano8 or later)
 
-"not sure where this is": look at more of the room and try again. The box stays where it was. The saved room is in `room/` (private, not in git), the one before it in `room/old/`. By hand: `find.py save scans/<time> [box.txt]` and `find.py scans/<time>`.
+1. Once: Debug > Record the whole room (30 s, floor and walls), then Mark the piano, then Debug > Save as my room. Don't restart the app in between. Saving takes about half a minute.
+2. After a restart: Debug > Find my room, and look around slowly. Blue areas are not done yet. When it is sure, the controllers buzz and the box moves to the piano, usually within a few seconds; it gives up after 20.
+
+If it fails, the box stays where it was. Look at more of the room, with the lights as they were when you saved it. The saved room is in `room/` (private, not in git), the one before it in `room/old/`. Each try keeps its log in `scans/<time>/live.log`.
+
+### Measure and correct the error
+
+- **Check points:** Debug > Touch points. Touch the same corners with the front tip of the right controller after each Find my room. The first touch of each point is the reference; later ones show how far off they are.
+- **Fine-tune the box:** hold A and move the right controller; the box follows at a quarter of the speed. B saves. This changes the box now, not the saved room.
+- `./.venv/bin/python points.py` lists every touch and adjustment, and shows whether the errors look like a shift, a turn or a wrong size.
+
+### Test without the headset
+
+`sim/make.py scans/<time> <folder>` turns a recording into a stand-in headset, and `sim/run.sh <folder> <seconds>` runs live finding on it. Project story and publishing checklist: `docs/DEVLOG.md`.
 
 Redo a scan with other settings: `.venv/bin/python scan.py scans/<time> --scale 2 --out half`.
 
@@ -39,7 +51,8 @@ Setup: `python3 -m venv .venv && .venv/bin/pip install numpy scipy opencv-python
 3. Matched details across both eyes and several frames give the leftover clock offset, with head positions held fixed. The lens shape comes from `lens.json`.
 4. For every frame, the GPU tests 128 distances per pixel and keeps the one where the other eye and nearby frames look most alike.
 5. Each point is looked up in up to 16 nearby frames. If at least two of them agree on the distance, the average is kept.
-6. `match.py` tries every turn and shift at once on the GPU and counts overlapping cells, then slides the surfaces together. It only turns around the vertical, because the headset knows which way is down.
+6. `live.py` (Find my room) recognises details instead: `landmarks.py` remembers what small spots look like and where they are, finds them again in the live video, and solves the turn and shift that puts them on the right pixels.
+7. `match.py`, for whole scans, tries every turn and shift at once on the GPU and counts overlapping cells, then slides the surfaces together. It only turns around the vertical, because the headset knows which way is down.
 
 ## Check and fix
 
