@@ -25,7 +25,7 @@ def heartbeat():
 
 def process():
     while True:
-        d, tmp, rec, secs = jobs.get()
+        d, tmp, rec, secs, fps = jobs.get()
         try:
             rec.wait(timeout=secs+25)
             tell('copying the video')
@@ -35,7 +35,7 @@ def process():
             if n < secs*20: raise RuntimeError(f'only {n} head positions')
             tell('building the 3D scan'); t = time.time()
             with open(d/'scan.log', 'w') as f:
-                p = sp.run(['nice', HERE/'.venv/bin/python', HERE/'scan.py', d], stdout=f, stderr=sp.STDOUT, timeout=600)
+                p = sp.run(['nice', HERE/'.venv/bin/python', HERE/'scan.py', d, '--fps', str(fps)], stdout=f, stderr=sp.STDOUT, timeout=600)
                 if p.returncode == 0: sp.run(['nice', HERE/'.venv/bin/python', HERE/'check.py', d/'room.ply'], stdout=f, stderr=sp.STDOUT, timeout=120)
             text = (d/'scan.log').read_text(); log(text)
             if p.returncode: raise RuntimeError('scan failed, see scan.log')
@@ -56,22 +56,22 @@ def follow():
             first = first and l.startswith('---')
             if 'scanbox ' in l: box = l
             if 'scanrec start ' in l:
-                secs = int(l.split('scanrec start ')[1].split()[0]); name = time.strftime('%Y%m%d-%H%M%S'); d = HERE/'scans'/name; d.mkdir(parents=True); tmp = TMP % name
+                v = l.split('scanrec start ')[1].split(); secs = int(v[0]); fps = min(30, max(5, int(v[3]))) if len(v) > 3 else 10; name = time.strftime('%Y%m%d-%H%M%S'); d = HERE/'scans'/name; d.mkdir(parents=True); tmp = TMP % name
                 # starts during the countdown; scan.py cuts that part off by its time stamps
                 rec = sp.Popen(['adb', '-s', serial, 'shell', f'screenrecord --size 3664x1920 --bit-rate 120000000 --time-limit {secs+4} {tmp}'], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
                 if box: (d/'box.txt').write_text(box)
-                cur = d, tmp, rec, secs, open(d/'poses.txt', 'w'); tell(f'recording {secs} s')
+                cur = d, tmp, rec, secs, fps, open(d/'poses.txt', 'w'); tell(f'recording {secs} s')
             if cur:
-                d, tmp, rec, secs, f = cur
+                d, tmp, rec, secs, fps, f = cur
                 if 'scanpose ' in l or 'scanrec ' in l: f.write(l)
-                if 'scanrec stop' in l: f.close(); cur = None; jobs.put((d, tmp, rec, secs))
+                if 'scanrec stop' in l: f.close(); cur = None; jobs.put((d, tmp, rec, secs, fps))
                 if 'scanrec cancel' in l:
                     f.close(); cur = None; adb('shell', 'pkill', '-INT', 'screenrecord', timeout=10); rec.wait(timeout=20); adb('shell', 'rm', '-f', tmp, timeout=10)
                     for x in ('poses.txt', 'box.txt'): (d/x).unlink(missing_ok=True)
                     d.rmdir(); tell('ready')
     finally:
         lc.kill()
-        if cur: cur[4].close(); tell('failed: lost the headset while recording')
+        if cur: cur[5].close(); tell('failed: lost the headset while recording')
 
 if __name__ == '__main__':
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

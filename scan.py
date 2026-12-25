@@ -4,25 +4,12 @@ Usage: scan.py scans/<time> [--fps 10] [--scale 4] [--views 3] [--voxel 0.005]""
 import argparse, base64, json, pathlib, re, struct, subprocess as sp, time
 from concurrent.futures import ThreadPoolExecutor
 import cv2, numpy as np, cupy as cp
-W, H = 1832, 1920                      # one eye, full size
-LENS0 = [1.185, -.011, -.866, -.035, -.064]  # focal, centre x, centre y, two fisheye terms (Quest 2)
+from core import LENS0, W, H, Poses, Tracks, project, ray, summary
 ap = argparse.ArgumentParser(); ap.add_argument('dir', type=pathlib.Path)
 ap.add_argument('--fps', type=float, default=10); ap.add_argument('--scale', type=int, default=4)
-ap.add_argument('--views', type=int, default=3); ap.add_argument('--voxel', type=float, default=.005)
-ap.add_argument('--out', default=''); a = ap.parse_args(); T0 = time.time()
+ap.add_argument('--views', type=int, default=3); ap.add_argument('--voxel', type=float, default=.01)
+ap.add_argument('--max-frames', type=int, default=600); ap.add_argument('--far', type=float, default=8, help='metres'); ap.add_argument('--tol', type=float, default=.015, help='how closely frames must agree on a distance'); ap.add_argument('--out', default=''); ap.add_argument('--fit-lens', action='store_true', help='measure the lens again instead of using lens.json'); ap.add_argument('--part', type=float, nargs=2, metavar=('START', 'SECONDS'), help='use only this part of the recording'); ap.add_argument('--tracks-only', action='store_true'); a = ap.parse_args(); T0 = time.time()
 say = lambda *m: print(f'[{time.time()-T0:5.1f}s]', *m, flush=True)
-
-# ---- lens model, works for numpy and cupy
-def project(xp, L, P):
-    """camera space (x right, y down, z forward) -> full-size pixel; eye mirrors the centre offset"""
-    f, cx, cy, k1, k2, e = L; r = xp.hypot(P[..., 0], P[..., 1]) + 1e-9; th = xp.arctan2(r, P[..., 2])
-    d = 1000*f*th*(1 + k1*th**2 + k2*th**4)/r
-    return d*P[..., 0] + W/2 + 100*cx*(1 - 2*e), d*P[..., 1] + H/2 + 100*cy
-def ray(L, u, v):
-    f, cx, cy, k1, k2, e = L; x = u - W/2 - 100*cx*(1 - 2*e); y = v - H/2 - 100*cy; rd = np.hypot(x, y) + 1e-9; th = rd/1000/f
-    for _ in range(25): th = rd/1000/f/(1 + k1*th**2 + k2*th**4)
-    return np.stack([np.sin(th)*x/rd, np.sin(th)*y/rd, np.cos(th)], -1)
-FLIP = np.diag([1., -1., -1.])         # OpenXR camera axes -> image axes
 
 # ---- 1. times and head positions, both on the headset's boot clock
 raw = (a.dir/'video.mp4').read_bytes(); i = raw.find(b'#VV1NSC0PET1ME2#'); n, = struct.unpack('<I', raw[i+28:i+32])
@@ -34,18 +21,14 @@ if win:                                # Record button: leave out the countdown 
     if len(inside) < 20: raise SystemExit(f'Only {len(inside)} video frames fall inside the recording')
     first = inside[0]; ft = ft[inside]
 else: first = 0
-pt = (rows[:, 0] + rows[:, 1])/1e9; o = np.argsort(pt); pt, rows = pt[o], rows[o]
+pt = (rows[:, 0] + rows[:, 1])/1e9; pose = Poses(pt, rows)
 say(f'{len(ft)} of {n} video frames over {ft[-1]-ft[0]:.1f}s, {len(rows)} head positions; tracked {rows[:,2].mean():.0%}')
-def pose(t, e):
-    """eye position and rotation (image axes -> room) at times t"""
-    t = np.clip(t, pt[0], pt[-1]); j = np.clip(np.searchsorted(pt, t), 1, len(pt)-1); w = ((t - pt[j-1])/(pt[j] - pt[j-1]))[:, None]
-    P = rows[:, 3+7*e:6+7*e]; Q = rows[:, 6+7*e:10+7*e]; q0, q1 = Q[j-1], Q[j]; q1 = q1*np.sign((q0*q1).sum(1, keepdims=True))
-    q = q0*(1-w) + q1*w; x, y, z, s = (q/np.linalg.norm(q, axis=1, keepdims=True)).T
-    R = np.stack([1-2*(y*y+z*z), 2*(x*y-z*s), 2*(x*z+y*s), 2*(x*y+z*s), 1-2*(x*x+z*z), 2*(y*z-x*s), 2*(x*z-y*s), 2*(y*z+x*s), 1-2*(x*x+y*y)], -1).reshape(-1, 3, 3)
-    return P[j-1]*(1-w) + P[j]*w, R@FLIP
 
 # ---- 2. frames, shrunk by averaging (this is also the denoiser)
-want = np.unique(np.searchsorted(ft, np.arange(ft[0], ft[-1], 1/a.fps)).clip(0, len(ft)-1)); s = a.scale; w, h = W//s, H//s
+if a.part: x = np.flatnonzero((ft >= ft[0]+a.part[0])&(ft < ft[0]+sum(a.part))); first += x[0]; ft = ft[x]
+fps = min(a.fps, a.max_frames/(ft[-1]-ft[0]))
+if fps < a.fps: say(f'using {fps:.1f} frames a second instead of {a.fps:g}, to stay under {a.max_frames} frames')
+want = np.unique(np.searchsorted(ft, np.arange(ft[0], ft[-1], 1/fps)).clip(0, len(ft)-1)); s = a.scale; w, h = W//s, H//s
 def either(x): return x[0] if len(x) == 1 else f'({either(x[:len(x)//2])}+{either(x[len(x)//2:])})'
 sel = either([f'eq(n,{k+first})' for k in want])   # nested in halves: ffmpeg rejects a flat sum of over 100
 buf = sp.run(['ffmpeg', '-v', 'error', '-i', a.dir/'video.mp4', '-vf', f"select='{sel}',format=gray,scale={2*w}:{h}:flags=area", '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
@@ -56,7 +39,7 @@ good = ((U-W/2)/(W/2*.86))**2 + ((V-H/2-60)/(H/2*.78))**2 < 1
 
 # ---- 3. lens and clock offset, from matched details with the head positions held fixed
 sift = lambda g: cv2.SIFT_create(2000, contrastThreshold=.012).detectAndCompute(cv2.createCLAHE(3, (8, 8)).apply(cv2.GaussianBlur(g, (0, 0), 2/s)), good.astype('u1')*255)
-step = max(1, round(.2*a.fps)); starts = np.unique(np.linspace(0, max(0, N-1-3*step), 8).astype(int)); groups = [[g+k*step for k in range(4) if g+k*step < N] for g in starts]
+step = max(1, round(.2*fps)); starts = np.unique(np.linspace(0, max(0, N-1-3*step), 8).astype(int)); groups = [[g+k*step for k in range(4) if g+k*step < N] for g in starts]
 need = sorted({k for g in groups for k in g})
 with ThreadPoolExecutor(6) as ex: F = dict(zip([(k, e) for k in need for e in (0, 1)], ex.map(sift, [im[k, e] for k in need for e in (0, 1)])))
 def match(p, q):
@@ -80,37 +63,10 @@ for x in list(par): tr.setdefault(find(x), []).append(x)
 tr = [t for t in tr.values() if len(t) >= 4 and len({x[1:3] for x in t}) == len(t) and len({x[1] for x in t}) > 1]
 k_, e_ = (np.array([x[z] for t in tr for x in t]) for z in (1, 2)); uv = np.array([F[x[1], x[2]][0][x[3]].pt for t in tr for x in t])*1.; uv = (uv+.5)*s-.5; pi = np.repeat(np.arange(len(tr)), [len(t) for t in tr]); NP = len(tr)
 say(f'{NP} details tracked, {len(pi)} sightings')
-def cams(dt):
-    O, R = np.zeros((len(pi), 3)), np.zeros((len(pi), 3, 3))
-    for e in (0, 1): m = e_ == e; O[m], R[m] = pose(tt[k_[m]]+dt, e)
-    return O, R
-def tri(th, keep):
-    O, R = cams(th[5]); d = np.einsum('nij,nj->ni', R, ray([*th[:5], e_], *uv.T)); A = (np.eye(3)-d[:, :, None]*d[:, None])*keep[:, None, None]
-    M = np.zeros((NP, 3, 3)); b = np.zeros((NP, 3)); np.add.at(M, pi, A); np.add.at(b, pi, np.einsum('nij,nj->ni', A, O)); return np.linalg.solve(M+1e-9*np.eye(3), b[..., None])[..., 0]
-def resid(th, X):
-    O, R = cams(th[5]); p = np.einsum('nji,nj->ni', R, X[pi]-O); return np.stack(project(np, [*th[:5], e_], p), 1)-uv
-def fit(th, scale, iters, keep):
-    X = tri(th, keep); lam = 1e-3; cost = lambda e: (2*scale**2*(np.sqrt(1+(e**2).sum(1)/scale**2)-1)*keep).sum(); e = resid(th, X); c = cost(e)
-    for _ in range(iters):
-        q = keep/np.sqrt(1+(e**2).sum(1)/scale**2); eps = 1e-5
-        J = np.stack([(resid(th+eps*np.eye(6)[k], X)-e)/eps for k in range(6)], 2); G = np.stack([(resid(th, X+eps*np.eye(3)[k])-e)/eps for k in range(3)], 2)
-        A = np.einsum('n,nai,naj->ij', q, J, J); g = np.einsum('n,nai,na->i', q, J, e); Vv = np.zeros((NP, 3, 3)); np.add.at(Vv, pi, np.einsum('n,nai,naj->nij', q, G, G)); gx = np.zeros((NP, 3)); np.add.at(gx, pi, np.einsum('n,nai,na->ni', q, G, e)); Wm = np.zeros((NP, 6, 3)); np.add.at(Wm, pi, np.einsum('n,nai,naj->nij', q, J, G))
-        for _ in range(7):
-            Vi = np.linalg.inv(Vv+lam*np.einsum('nii->ni', Vv)[:, :, None]*np.eye(3)+1e-6*np.eye(3)); Y = Wm@Vi
-            d = -np.linalg.solve(A+lam*np.diag(np.diag(A))+1e-6*np.eye(6)-np.einsum('nij,nkj->ik', Y, Wm), g-np.einsum('nij,nj->i', Y, gx)); X2 = X-np.einsum('nij,nj->ni', Vi, gx+np.einsum('nij,i->nj', Wm, d)); e2 = resid(th+d, X2); c2 = cost(e2)
-            if c2 < c: break
-            lam *= 6
-        else: break
-        stop = (c-c2) < 1e-5*c; th, X, e, c, lam = th+d, X2, e2, c2, max(lam/6, 1e-8)
-        if stop: break
-    return th, np.linalg.norm(e, axis=1)
-best = None
-for dt0 in (-.05, 0., .05):
-    th, l = fit(np.array([*LENS0, dt0]), 8, 25, np.ones(len(pi)))
-    if best is None or np.median(l) < np.median(best[1]): best = th, l
-th, l = best
-for lim, sc in ((20, 4), (10, 2), (6, 2)): th, l = fit(th, sc, 25, (l < lim)*1.)
-say(f'lens {np.round(th[:5],3).tolist()}, clock offset {th[5]*1000:.1f} ms; match error median {np.median(l):.2f}px, {(l<6).mean():.0%} within 6px (full-size pixels)')
+T = Tracks(pose, uv, e_, tt[k_], pi); a.part or T.save(a.dir/'tracks.npz'); lf = pathlib.Path(__file__).parent/'lens.json'
+if a.tracks_only: raise SystemExit
+th, l = T.solve(json.loads(lf.read_text())['lens'] if lf.exists() and not a.fit_lens else None)
+say(summary(th, l))
 
 # ---- 4. depth for every left-eye frame, by testing distances against the other eye and nearby frames
 O, R = zip(*(pose(tt+th[5], e) for e in (0, 1))); O, R = np.stack(O, 1), np.stack(R, 1)
@@ -161,8 +117,8 @@ for k in range(N):
     for e in (0, 1):
         arr = tx.CUDAarray(chan, w, h); arr.copy_from(g[k, e]); A_ = cp.cuda.runtime
         tex[k, e] = tx.TextureObject(tx.ResourceDescriptor(A_.cudaResourceTypeArray, cuArr=arr), tx.TextureDescriptor([A_.cudaAddressModeClamp]*2, A_.cudaFilterModeLinear, A_.cudaReadModeElementType))
-camt = np.dtype([('m', '<f4', 9), ('t', '<f4', 3), ('eye', '<f4'), ('pad', '<f4'), ('tex', '<u8')]); i0, i1, NP_ = 1/5, 1/.28, 128
-lens = cp.asarray(th[:5], dtype=cp.float32); rays_c = cp.ascontiguousarray(rays); Gc = G.astype(cp.uint8); pts = []
+camt = np.dtype([('m', '<f4', 9), ('t', '<f4', 3), ('eye', '<f4'), ('pad', '<f4'), ('tex', '<u8')]); i0, i1, NP_ = 1/a.far, 1/.28, 128
+lens = cp.asarray(th[:5], dtype=cp.float32); rays_c = cp.ascontiguousarray(rays); Gc = G.astype(cp.uint8); Z = cp.zeros((N, h, w), cp.float32)   # Z: distance per pixel, 0 = unknown
 for ref in range(N):
     base = np.linalg.norm(O[:, 0]-O[ref, 0], axis=1); ang = np.degrees(np.arccos(np.clip(R[:, 0, :, 2]@R[ref, 0, :, 2], -1, 1)))
     c = [k for k in np.argsort(np.abs(base-.14)) if .05 < base[k] < .35 and ang[k] < 25][:4]; src = [(ref, 1)]+[(k, 0) for k in c]
@@ -174,13 +130,24 @@ for ref in range(N):
         cp.cuda.Stream.null.synchronize()
     st = (i1-i0)/(NP_-1); med = cp.sort(cp.stack([cp.roll(bi, (y, x), (0, 1)) for y in (-2, 0, 2) for x in (-2, 0, 2)]), 0)[4]
     ok = G&(bs > .7)&(cp.abs(bi-med) < .05*med)&(bi > i0+st)&(bi < i1-st)
-    P = (rays*(1/bi)[..., None])[ok]@cp.asarray(R[ref, 0].T, dtype=cp.float32)+cp.asarray(O[ref, 0], dtype=cp.float32); pts.append((P, cp.asarray(im[ref, 0])[ok], cp.full(len(P), ref)))
-P, C, I = (cp.concatenate(x) for x in zip(*pts)); cp.cuda.Stream.null.synchronize(); say(f'depth done: {len(P)} points')
+    Z[ref] = cp.where(ok, 1/bi, 0)
+cp.cuda.Stream.null.synchronize(); say(f'depth done: {int((Z > 0).sum())} points')
 
-# ---- 5. keep what several frames agree on
-lo = P.min(0); q = cp.floor((P-lo)/a.voxel).astype(cp.int64); dim = q.max(0)+1; key = (q[:, 0]*dim[1]+q[:, 1])*dim[2]+q[:, 2]
-u, inv_ = cp.unique(key, return_inverse=True); cnt = cp.bincount(inv_); fr = cp.bincount(cp.unique(inv_*4096+I)//4096, minlength=len(u))
-m = cp.stack([cp.bincount(inv_, P[:, k]) for k in range(3)], 1)/cnt[:, None]; col = cp.bincount(inv_, C)/cnt; keep = fr >= a.views; m, col = m[keep].get(), col[keep].get()
+# ---- 5. keep what several frames agree on: look each point up in nearby frames and compare distances
+Oc, Rc = cp.asarray(O[:, 0], dtype=cp.float32), cp.asarray(R[:, 0], dtype=cp.float32); Lc = [float(x) for x in th[:5]]; pts = []
+for ref in range(N):
+    base = np.linalg.norm(O[:, 0]-O[ref, 0], axis=1); ang = np.degrees(np.arccos(np.clip(R[:, 0, :, 2]@R[ref, 0, :, 2], -1, 1)))
+    c = np.flatnonzero((ang < 35) & (base < .8) & (np.arange(N) != ref)); c = c[np.linspace(0, len(c)-1, min(len(c), 16)).astype(int)] if len(c) else c
+    v, u = cp.nonzero(Z[ref]); z = Z[ref, v, u]; P = (rays[v, u]*z[:, None])@Rc[ref].T+Oc[ref]
+    if len(c) < a.views-1 or not len(P): continue
+    ci = cp.asarray(c); q = cp.einsum('nji,npj->npi', Rc[ci], P[None]-Oc[ci][:, None]); x, y = project(cp, [*Lc, 0], q)
+    x, y = cp.rint((x+.5)/s-.5).astype(int), cp.rint((y+.5)/s-.5).astype(int); inn = (q[..., 2] > .05)&(x >= 0)&(x < w)&(y >= 0)&(y < h); x, y = x.clip(0, w-1), y.clip(0, h-1)
+    other = Z[ci[:, None], y, x]; dist = cp.linalg.norm(q, axis=2); agree = inn&(other > 0)&(cp.abs(other-dist) < a.tol*dist)
+    P2 = cp.einsum('npj,nij->npi', rays[y, x]*other[..., None], Rc[ci])+Oc[ci][:, None]; n = agree.sum(0); ok = n >= a.views-1
+    pts.append(((P+(P2*agree[..., None]).sum(0))[ok]/(n[ok]+1)[:, None], cp.asarray(im[ref, 0])[v[ok], u[ok]], n[ok]+1.))
+P, C, I = (cp.concatenate(x) for x in zip(*pts)); lo = P.min(0); q = cp.floor((P-lo)/a.voxel).astype(cp.int64); dim = q.max(0)+1; key = (q[:, 0]*dim[1]+q[:, 1])*dim[2]+q[:, 2]
+u, inv_ = cp.unique(key, return_inverse=True); W_ = cp.bincount(inv_, I); keep = cp.bincount(inv_) >= 2
+m = cp.stack([cp.bincount(inv_, P[:, k]*I) for k in range(3)], 1)/W_[:, None]; col = cp.bincount(inv_, C*I)/W_; m, col = m[keep].get(), col[keep].get()
 if len(m) > 900000: z = np.random.default_rng(0).choice(len(m), 900000, replace=False); m, col = m[z], col[z]
 col = np.clip(255*(col/255)**.55, 0, 255).astype('u1'); out = a.dir/a.out; out.mkdir(exist_ok=True, parents=True)
 with open(out/'room.ply', 'wb') as f:
