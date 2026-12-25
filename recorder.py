@@ -24,13 +24,15 @@ def heartbeat():
         time.sleep(5)
 
 found = {}                                 # last found position of the room, and the app run it belongs to
+dropped = set()                            # recordings cancelled on the headset
 last = {}                                  # last finished recording and the app run it came from
 PY = HERE/'.venv/bin/python'
 def live(d, p, pid, find):
     """Wait for live.py. It sends paint and the found box to the app itself"""
     try:
         out = p.stdout.read(); p.wait(timeout=60); (d/'result.log').write_text(out)
-        if not out.strip(): return None if not d.exists() or not (d/'poses.txt').exists() else tell('failed: see error.log')
+        if d in dropped: return
+        if not out.strip(): return tell('failed: see error.log')
         q = json.loads(out.strip().splitlines()[-1]); log(q)
         if find:
             if not q['found']: return tell('failed: could not find the room. Is it saved, and are the lights on?')
@@ -111,9 +113,9 @@ def follow():
                     except (BrokenPipeError, ValueError): pass
                 if 'scanrec stop' in l: close(cur); cur = None; status != 'look around' and tell('finishing the scan')
                 if 'scanrec cancel' in l:
-                    close(cur); cur = None; p.wait(timeout=30); time.sleep(.5)
+                    dropped.add(d); close(cur); cur = None; p.wait(timeout=30); time.sleep(.5)
                     for x in ('poses.txt', 'box.txt', 'error.log', 'live.log', 'ffmpeg.log', 'result.log', 'video.h264'): (d/x).unlink(missing_ok=True)
-                    d.rmdir(); tell('ready')
+                    d.rmdir(); tell('cancelled, nothing kept')
     finally:
         lc.kill()
         if cur: close(cur); tell('failed: lost the headset while recording')
