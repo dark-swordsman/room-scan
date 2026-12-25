@@ -23,6 +23,9 @@ Raw material for a write-up or video. Numbers come from the test notes; "simulat
 15. **The 16 second mystery.** Every live run waited 16 s before the first picture. A "low delay" decoder flag threw away the very first picture, and the headset only sends the next complete one 900 frames later. Found by replaying the real video at normal speed; the simulation had hidden it by sending complete pictures every second. Also means the first 13 s of recording 14 were not measured, though they are in the saved video.
 16. **Cross-check.** The piano was marked by hand in two different sessions. Carried over through the found room, the two marks agree within about 1 cm.
 
+17. **Paint, seen for real.** dark: "the paint landed perfectly. It looked beautiful." Mirrors were recorded too: a mirror looks like a real room behind the glass, so expect false points there.
+18. **Show the saved room.** Dots over the real room, movable by hand. Simulated only so far.
+
 ## Things that surprised us
 
 - The screen recording runs at 45 frames a second, but the cameras only give 30: every third frame is a repeat, moved to fit the head. Found by comparing camera grain.

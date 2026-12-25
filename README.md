@@ -4,7 +4,7 @@ Makes a 3D point cloud of a room from the Quest 2's passthrough view, using a sc
 
 ## Use
 
-1. Lights on. In WiVRn Piano (piano9 or later): both thumbsticks > Debug. "PC recorder" should say "ready".
+1. Lights on. In WiVRn Piano (piano11 or later): both thumbsticks > Debug. "PC recorder" should say "ready".
 2. Press Record. After a 3 second countdown the room fills the view. Surfaces turn blue as they are measured, brighter where more pictures agree. Move slowly, sideways as well as turning.
 3. **It only stops when you press A.** B cancels and deletes the recording.
 4. The scan opens in Firefox a few seconds later. Everything is in `scans/<time>/`: `room-3d.html`, `room.ply` (Blender, MeshLab), `spots.npz` (details for Find my room), `live.log`, the video and the head positions.
@@ -25,6 +25,7 @@ If it fails, the box stays where it was. Look at more of the room, with the ligh
 
 ### Measure and correct the error
 
+- **Show the saved room** (piano11 or later): after Find my room, Debug > Show draws the saved room over the real one. Blue-green dots are details, orange dots are surfaces. Hold A and move the right controller to shift it; it follows at a quarter of the speed and turns around the controller. B saves and closes. The box moves along, and check points use the corrected place until the app restarts. The saved room itself does not change.
 - **Check points:** Debug > Touch points. Touch the same corners with the front tip of the right controller after each Find my room. The first touch of each point is the reference; later ones show how far off they are.
 - **Fine-tune the box:** hold A and move the right controller; the box follows at a quarter of the speed. B saves. This changes the box now, not the saved room.
 - `./.venv/bin/python points.py` lists every touch and adjustment, and shows whether the errors look like a shift, a turn or a wrong size.

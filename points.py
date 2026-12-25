@@ -15,6 +15,9 @@ def touch(tr, n, p, scan):
     return None if first is None else float(np.linalg.norm(q-first['at'])*1000)
 def adjust(tr, v, scan):
     a, b = to_room(tr, v[:3]), to_room(tr, v[4:7]); add(adjust=(b-a).tolist(), turn=float(np.angle(np.exp(1j*(v[7]-v[3])))), scan=scan); return float(np.linalg.norm(b-a)*1000)
+def moved(tr, yaw, d):
+    """The saved room was moved by hand: turned by yaw, then shifted by d, in the headset's coordinates. Returns the corrected place of the room"""
+    turn = tr['turn']-yaw; return dict(turn=float(turn), shift=(np.asarray(tr['shift'])-yawm(turn)@np.asarray(d, float)).tolist())
 if __name__ == '__main__':
     R = rows(); P = {}
     for r in R:

@@ -163,7 +163,7 @@ class Paint:
             a = tuple(k[q].tolist())
             if a not in p.have: a = next((x for x in map(tuple, steps[q].tolist()) if x in p.have), a)
             n_ = p.have[a] = p.have.get(a, 0)+1
-            if n_ in LEVELS: new.append((*a, LEVELS.index(n_)))      # sent again when it gets better
+            if n_ in LEVELS: new.append((*(round((x+.5)*CELL*100) for x in a), LEVELS.index(n_)))      # sent again when it gets better
         with p.lock: p.all += new
 class Scene:
     """Depth of every picture, and the points that several pictures agree on"""

@@ -11,4 +11,4 @@ while time.time() < end:
             first = first or time.time()-T; b += x
         break
     except OSError: time.sleep(.2)
-a = np.frombuffer(b[:len(b)//8*8], '<i2').reshape(-1, 4); q = {tuple(x[:3]): x[3] for x in a.tolist()}; a = a[:, :3]; print('quality of the squares, faint to bright:', np.bincount(list(q.values()), minlength=4).tolist()); print(f'app received {len(a)} squares, first after {first or 0:.1f} s, {len(np.unique(a, axis=0))} different, room size {np.round(np.ptp(np.percentile(a, [2, 98], axis=0), axis=0)*.06, 1).tolist() if len(a) else None} m')
+a = np.frombuffer(b[:len(b)//8*8], '<i2').reshape(-1, 4); q = {tuple(x[:3]): x[3] for x in a.tolist()}; a = a[:, :3]; print('quality of the squares, faint to bright:', np.bincount(list(q.values()), minlength=6).tolist()); print(f'app received {len(a)} squares, first after {first or 0:.1f} s, {len(np.unique(a, axis=0))} different, room size {np.round(np.ptp(np.percentile(a, [2, 98], axis=0), axis=0)*.01, 1).tolist() if len(a) else None} m')

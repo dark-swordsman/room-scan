@@ -41,7 +41,7 @@ def live(d, p, pid, find):
     except Exception as e: tell(f'failed: {e}')
 def in_room(l):
     """Position of the room for a touch or an adjustment, if it was found in this run of the app"""
-    if found.get('pid') == l.split()[2]: return found
+    if found.get('pid') == l.split()[2]: return dict(found)
     if last.get('pid') == l.split()[2] and last.get('saved'): return dict(tr=dict(turn=0, shift=[0, 0, 0]), scan=last['d'].name)
 def checks(l):
     f = in_room(l)
@@ -52,12 +52,32 @@ def checks(l):
     v = json.loads(r.stdout); n = l.split('scanpoint ')[1].split()[0] if 'scanpoint ' in l else None
     tell(f'adjusted by {v:.0f} mm' if n is None else f'point {n}: saved' if v is None else f'point {n}: {v:.0f} mm from the first time')
 
+viewer = None
+def view(l):
+    """Show the saved room: view.py runs until the app closes the view"""
+    global viewer
+    if viewer: viewer.kill(); viewer.wait(); viewer = None
+    if 'scanview stop' in l: return tell('ready')
+    f = in_room(l)
+    if not f: return tell('failed: use Find my room first')
+    tell('loading the saved room'); viewer = v = sp.Popen([PY, HERE/'view.py', serial, *(repr(float(x)) for x in (f['tr']['turn'], *f['tr']['shift']))], stdout=sp.PIPE, stderr=sp.STDOUT, text=True); n = v.stdout.readline().strip()
+    if viewer is v: tell('saved room: '+n if 'details' in n else 'failed: could not show the room')
+def shifted(l):
+    """The room was moved by hand: use the corrected place from now on in this run of the app"""
+    f = in_room(l); v = [float(x) for x in l.split('scanshift ')[1].split()[:4]]
+    if not f: return
+    r = sp.run([PY, '-c', "import sys, json, points; tr, y, d = json.loads(sys.argv[1]); points.add(shift=d, turn=y, scan=sys.argv[2]); print(json.dumps(points.moved(tr, y, d)))", json.dumps([f['tr'], v[0], v[1:]]), f['scan']], cwd=HERE, capture_output=True, text=True, timeout=20)
+    if r.returncode: log(r.stderr); return tell('failed: could not store that')
+    found.update(tr=json.loads(r.stdout), pid=l.split()[2], scan=f['scan']); tell('room moved, the box moved with it')
+
 def save_room(line, box):
     if not last or not (last['d']/'room.ply').exists(): return tell('failed: record the room first')
     if last['pid'] != line.split()[2]: return tell('failed: the app restarted since the last recording. Record again')
     tell('saving the room, about half a minute'); (last['d']/'box-at-save.txt').write_text(box)
     p = sp.run(['nice', PY, HERE/'find.py', 'save', last['d'], last['d']/'box-at-save.txt'], capture_output=True, text=True, timeout=300)
-    last['saved'] = p.returncode == 0; tell('room saved' if p.returncode == 0 else 'failed: could not save the room'); log(p.stderr)
+    last['saved'] = p.returncode == 0
+    if last['saved']: found.update(tr=dict(turn=0, shift=[0, 0, 0]), pid=last['pid'], scan=last['d'].name)      # the saved room is in today's coordinates
+    tell('room saved' if p.returncode == 0 else 'failed: could not save the room'); log(p.stderr)
 
 def close(cur):
     cur[2].close()
@@ -80,6 +100,8 @@ def follow():
                 if box: (d/'box.txt').write_text(box)
                 cur = d, p, open(d/'poses.txt', 'w'); tell('look around' if find else 'recording until you press A')
             if 'scanpoint ' in l or 'scanadjust ' in l: threading.Thread(target=checks, args=(l,), daemon=True).start()
+            if 'scanview ' in l: threading.Thread(target=view, args=(l,), daemon=True).start()
+            if 'scanshift ' in l: threading.Thread(target=shifted, args=(l,), daemon=True).start()
             if 'scanroom save' in l: threading.Thread(target=save_room, args=(l, box), daemon=True).start()
             if cur:
                 d, p, f = cur
