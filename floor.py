@@ -1,13 +1,27 @@
 #!/usr/bin/env python3
-"""Where is the floor in a scan, in the headset's own coordinates (0 = where the headset thinks it is)?
-Usage: floor.py scans/<time>...   Also prints the eye height above it during the recording."""
+"""Flat surfaces in a scan: the floor height in the headset's coordinates (0 = where the headset thinks the
+floor is), and how thick and how complete the floor and walls are. Usage: floor.py scans/<time>..."""
 import sys, numpy as np
-from scipy.spatial import cKDTree
 from match import load, thin
-for d in sys.argv[1:]:
-    p, _ = thin(load(d+'/room.ply'), .02); _, i = cKDTree(p).query(p, 20, workers=6); e = p[i]-p[i].mean(1, keepdims=True); w, V = np.linalg.eigh(np.einsum('nki,nkj->nij', e, e))
-    flat = p[(np.abs(V[:, 1, 0]) > .93)&(w[:, 0] < .2*w[:, 1])]; h, b = np.histogram(flat[:, 1], np.arange(-2, 4, .02)); hs = h+np.roll(h, 1)+np.roll(h, -1); k = np.flatnonzero(hs > .35*hs.max())[0]   # lowest strong level
-    y0 = b[k]+.01; f = flat[np.abs(flat[:, 1]-y0) < .06]
-    for _ in range(15): X = np.c_[f[:, 0]-f[:, 0].mean(), f[:, 2]-f[:, 2].mean(), np.ones(len(f))]; c = np.linalg.lstsq(X, f[:, 1], rcond=None)[0]; r = f[:, 1]-X@c; f = f[np.abs(r) < max(.02, 2.5*r.std())]
-    O = np.load(d+'/cameras.npz')['O'].mean(1); eye = np.median(O[:, 1])-c[2]
-    print(f'{d}: floor at {c[2]*100:.1f} cm, tilt {np.degrees(np.arctan(np.hypot(*c[:2]))):.1f} deg, from {len(f)} points; eyes {eye*100:.0f} cm above it')
+rng = np.random.default_rng(0)
+def plane(p, up, tol=.04, tries=3000, tilt=5):
+    """Biggest plane that is level (up) or upright, by trying random triples"""
+    best = (0,); q = p[rng.permutation(len(p))[:15000]]
+    for _ in range(tries):
+        a = q[rng.integers(len(q), size=3)]; n = np.cross(a[1]-a[0], a[2]-a[0]); l = np.linalg.norm(n)
+        if l < .05: continue
+        n /= l; s = abs(n[1])
+        if (s < np.cos(np.radians(tilt))) if up else (s > np.sin(np.radians(tilt))): continue
+        c = (np.abs((q-a[0])@n) < tol).sum()
+        if c > best[0]: best = c, n, a[0]
+    n, o = best[1:]; near = np.abs((p-o)@n) < .12
+    for _ in range(8): f = p[near]; o = f.mean(0); n = np.linalg.eigh((f-o).T@(f-o))[1][:, 0]; r = (p-o)@n; near = np.abs(r) < .06
+    return n*np.sign(n[1]) if up else n, o, near
+def report(p, n, o, near):
+    f = p[near]; r = (f-o)@n; u = np.linalg.svd(n[None])[2][1:]; g = np.unique(np.floor((f-o)@u.T/.1).astype(int), axis=0); lo, hi = np.percentile((f-o)@u.T, [2, 98], axis=0); area = np.prod(hi-lo)
+    return f'middle half of points within {np.subtract(*np.percentile(r, [75, 25]))*500:.0f} mm, covers {len(g)*.01:.1f} of {area:.1f} m2, {len(f)} points'
+if __name__ == '__main__':
+    for d in sys.argv[1:]:
+        p, _ = thin(load(d+'/room.ply'), .02); O = np.load(d+'/cameras.npz')['O'].mean(1); low = p[p[:, 1] < np.median(O[:, 1])-1.2]; n, o, near = plane(low, True); c = np.median(O, 0); y = o[1]-(n[0]*(c[0]-o[0])+n[2]*(c[2]-o[2]))/n[1]
+        print(f'{d}\n  floor at {y*100:+.1f} cm, tilt {np.degrees(np.arccos(n[1])):.1f} deg, eyes {100*(c[1]-y):.0f} cm above it; {report(low, n, o, near)}'); q = p[p[:, 1] > y+.3]
+        for k in range(3): n, o, near = plane(q, False); print(f'  upright {k+1}: {report(q, n, o, near)}'); q = q[~near]
