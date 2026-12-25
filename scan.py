@@ -8,7 +8,7 @@ from core import LENS0, W, H, Poses, Tracks, project, ray, summary
 ap = argparse.ArgumentParser(); ap.add_argument('dir', type=pathlib.Path)
 ap.add_argument('--fps', type=float, default=10); ap.add_argument('--scale', type=int, default=4)
 ap.add_argument('--views', type=int, default=3); ap.add_argument('--voxel', type=float, default=.01)
-ap.add_argument('--max-frames', type=int, default=600); ap.add_argument('--far', type=float, default=8, help='metres'); ap.add_argument('--tol', type=float, default=.015, help='how closely frames must agree on a distance'); ap.add_argument('--out', default=''); ap.add_argument('--fit-lens', action='store_true', help='measure the lens again instead of using lens.json'); ap.add_argument('--part', type=float, nargs=2, metavar=('START', 'SECONDS'), help='use only this part of the recording'); ap.add_argument('--tracks-only', action='store_true'); a = ap.parse_args(); T0 = time.time()
+ap.add_argument('--max-frames', type=int, default=600); ap.add_argument('--far', type=float, default=8, help='metres'); ap.add_argument('--tol', type=float, default=.015, help='how closely frames must agree on a distance'); ap.add_argument('--out', default=''); ap.add_argument('--fit-lens', action='store_true', help='measure the lens again instead of using lens.json'); ap.add_argument('--planes', type=int, default=0, help='distances to test per pixel; 0 = 512/scale'); ap.add_argument('--clock', type=float, help='known clock offset in ms: skips finding details'); ap.add_argument('--part', type=float, nargs=2, metavar=('START', 'SECONDS'), help='use only this part of the recording'); ap.add_argument('--tracks-only', action='store_true'); a = ap.parse_args(); T0 = time.time()
 say = lambda *m: print(f'[{time.time()-T0:5.1f}s]', *m, flush=True)
 
 # ---- 1. times and head positions, both on the headset's boot clock
@@ -31,42 +31,45 @@ if fps < a.fps: say(f'using {fps:.1f} frames a second instead of {a.fps:g}, to s
 want = np.unique(np.searchsorted(ft, np.arange(ft[0], ft[-1], 1/fps)).clip(0, len(ft)-1)); s = a.scale; w, h = W//s, H//s
 def either(x): return x[0] if len(x) == 1 else f'({either(x[:len(x)//2])}+{either(x[len(x)//2:])})'
 sel = either([f'eq(n,{k+first})' for k in want])   # nested in halves: ffmpeg rejects a flat sum of over 100
-buf = sp.run(['ffmpeg', '-v', 'error', '-i', a.dir/'video.mp4', '-vf', f"select='{sel}',format=gray,scale={2*w}:{h}:flags=area", '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
+buf = sp.run(['ffmpeg', '-v', 'error', '-i', a.dir/'video.mp4', '-vf', f"select='{sel}',format=gray,scale={2*w}:{h}:flags=area", '-fps_mode', 'passthrough', '-frames:v', str(len(want)), '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
 im = np.frombuffer(buf, 'u1').reshape(-1, h, 2*w); im = np.stack([im[:, :, :w], im[:, :, w:]], 1); N = len(im); tt = ft[want[:N]]
 say(f'{N} frames at {w}x{h} per eye')
 yy, xx = np.mgrid[:h, :w]; U, V = (xx+.5)*s-.5, (yy+.5)*s-.5
 good = ((U-W/2)/(W/2*.86))**2 + ((V-H/2-60)/(H/2*.78))**2 < 1
 
 # ---- 3. lens and clock offset, from matched details with the head positions held fixed
-sift = lambda g: cv2.SIFT_create(2000, contrastThreshold=.012).detectAndCompute(cv2.createCLAHE(3, (8, 8)).apply(cv2.GaussianBlur(g, (0, 0), 2/s)), good.astype('u1')*255)
-step = max(1, round(.2*fps)); starts = np.unique(np.linspace(0, max(0, N-1-3*step), 8).astype(int)); groups = [[g+k*step for k in range(4) if g+k*step < N] for g in starts]
-need = sorted({k for g in groups for k in g})
-with ThreadPoolExecutor(6) as ex: F = dict(zip([(k, e) for k in need for e in (0, 1)], ex.map(sift, [im[k, e] for k in need for e in (0, 1)])))
-def match(p, q):
-    (ka, da), (kb, db) = F[p], F[q]
-    if da is None or db is None or min(len(ka), len(kb)) < 10: return []
-    bf = cv2.BFMatcher(); back = {x.queryIdx: x.trainIdx for x in bf.match(db, da)}
-    m = [(x.queryIdx, x.trainIdx) for x, y in bf.knnMatch(da, db, k=2) if x.distance < .75*y.distance and back[x.trainIdx] == x.queryIdx]
-    if len(m) < 10: return []
-    _, ok = cv2.findFundamentalMat(np.array([ka[x].pt for x, _ in m]), np.array([kb[y].pt for _, y in m]), cv2.USAC_MAGSAC, 6/s, .999, 3000)
-    return [] if ok is None else [z for z, g in zip(m, ok.ravel()) if g]
-par = {}
-def find(x):
-    while par.setdefault(x, x) != x: x = par[x]
-    return x
-jobs = [(c, (p, 0), (p, 1)) for c, g in enumerate(groups) for p in g] + [(c, (p, e), (q, e)) for c, g in enumerate(groups) for x, p in enumerate(g) for q in g[x+1:] for e in (0, 1)]
-with ThreadPoolExecutor(6) as ex:
-    for (c, p, q), m in zip(jobs, ex.map(lambda j: match(*j[1:]), jobs)):
-        for x, y in m: par[find((c, *p, x))] = find((c, *q, y))
-tr = {}
-for x in list(par): tr.setdefault(find(x), []).append(x)
-tr = [t for t in tr.values() if len(t) >= 4 and len({x[1:3] for x in t}) == len(t) and len({x[1] for x in t}) > 1]
-k_, e_ = (np.array([x[z] for t in tr for x in t]) for z in (1, 2)); uv = np.array([F[x[1], x[2]][0][x[3]].pt for t in tr for x in t])*1.; uv = (uv+.5)*s-.5; pi = np.repeat(np.arange(len(tr)), [len(t) for t in tr]); NP = len(tr)
-say(f'{NP} details tracked, {len(pi)} sightings')
-T = Tracks(pose, uv, e_, tt[k_], pi); a.part or T.save(a.dir/'tracks.npz'); lf = pathlib.Path(__file__).parent/'lens.json'
-if a.tracks_only: raise SystemExit
-th, l = T.solve(json.loads(lf.read_text())['lens'] if lf.exists() and not a.fit_lens else None)
-say(summary(th, l))
+lf = pathlib.Path(__file__).parent/'lens.json'
+if a.clock is not None: th = np.array([*json.loads(lf.read_text())['lens'], a.clock/1000])
+else:
+    sift = lambda g: cv2.SIFT_create(2000, contrastThreshold=.012).detectAndCompute(cv2.createCLAHE(3, (8, 8)).apply(cv2.GaussianBlur(g, (0, 0), 2/s)), good.astype('u1')*255)
+    step = max(1, round(.2*fps)); starts = np.unique(np.linspace(0, max(0, N-1-3*step), 8).astype(int)); groups = [[g+k*step for k in range(4) if g+k*step < N] for g in starts]
+    need = sorted({k for g in groups for k in g})
+    with ThreadPoolExecutor(6) as ex: F = dict(zip([(k, e) for k in need for e in (0, 1)], ex.map(sift, [im[k, e] for k in need for e in (0, 1)])))
+    def match(p, q):
+        (ka, da), (kb, db) = F[p], F[q]
+        if da is None or db is None or min(len(ka), len(kb)) < 10: return []
+        bf = cv2.BFMatcher(); back = {x.queryIdx: x.trainIdx for x in bf.match(db, da)}
+        m = [(x.queryIdx, x.trainIdx) for x, y in bf.knnMatch(da, db, k=2) if x.distance < .75*y.distance and back[x.trainIdx] == x.queryIdx]
+        if len(m) < 10: return []
+        _, ok = cv2.findFundamentalMat(np.array([ka[x].pt for x, _ in m]), np.array([kb[y].pt for _, y in m]), cv2.USAC_MAGSAC, 6/s, .999, 3000)
+        return [] if ok is None else [z for z, g in zip(m, ok.ravel()) if g]
+    par = {}
+    def find(x):
+        while par.setdefault(x, x) != x: x = par[x]
+        return x
+    jobs = [(c, (p, 0), (p, 1)) for c, g in enumerate(groups) for p in g] + [(c, (p, e), (q, e)) for c, g in enumerate(groups) for x, p in enumerate(g) for q in g[x+1:] for e in (0, 1)]
+    with ThreadPoolExecutor(6) as ex:
+        for (c, p, q), m in zip(jobs, ex.map(lambda j: match(*j[1:]), jobs)):
+            for x, y in m: par[find((c, *p, x))] = find((c, *q, y))
+    tr = {}
+    for x in list(par): tr.setdefault(find(x), []).append(x)
+    tr = [t for t in tr.values() if len(t) >= 4 and len({x[1:3] for x in t}) == len(t) and len({x[1] for x in t}) > 1]
+    k_, e_ = (np.array([x[z] for t in tr for x in t]) for z in (1, 2)); uv = np.array([F[x[1], x[2]][0][x[3]].pt for t in tr for x in t])*1.; uv = (uv+.5)*s-.5; pi = np.repeat(np.arange(len(tr)), [len(t) for t in tr]); NP = len(tr)
+    say(f'{NP} details tracked, {len(pi)} sightings')
+    T = Tracks(pose, uv, e_, tt[k_], pi); a.part or T.save(a.dir/'tracks.npz'); 
+    if a.tracks_only: raise SystemExit
+    th, l = T.solve(json.loads(lf.read_text())['lens'] if lf.exists() and not a.fit_lens else None)
+    say(summary(th, l))
 
 # ---- 4. depth for every left-eye frame, by testing distances against the other eye and nearby frames
 O, R = zip(*(pose(tt+th[5], e) for e in (0, 1))); O, R = np.stack(O, 1), np.stack(R, 1)
@@ -117,7 +120,7 @@ for k in range(N):
     for e in (0, 1):
         arr = tx.CUDAarray(chan, w, h); arr.copy_from(g[k, e]); A_ = cp.cuda.runtime
         tex[k, e] = tx.TextureObject(tx.ResourceDescriptor(A_.cudaResourceTypeArray, cuArr=arr), tx.TextureDescriptor([A_.cudaAddressModeClamp]*2, A_.cudaFilterModeLinear, A_.cudaReadModeElementType))
-camt = np.dtype([('m', '<f4', 9), ('t', '<f4', 3), ('eye', '<f4'), ('pad', '<f4'), ('tex', '<u8')]); i0, i1, NP_ = 1/a.far, 1/.28, 128
+camt = np.dtype([('m', '<f4', 9), ('t', '<f4', 3), ('eye', '<f4'), ('pad', '<f4'), ('tex', '<u8')]); i0, i1, NP_ = 1/a.far, 1/.28, a.planes or max(24, 512//s)
 lens = cp.asarray(th[:5], dtype=cp.float32); rays_c = cp.ascontiguousarray(rays); Gc = G.astype(cp.uint8); Z = cp.zeros((N, h, w), cp.float32)   # Z: distance per pixel, 0 = unknown
 for ref in range(N):
     base = np.linalg.norm(O[:, 0]-O[ref, 0], axis=1); ang = np.degrees(np.arccos(np.clip(R[:, 0, :, 2]@R[ref, 0, :, 2], -1, 1)))
