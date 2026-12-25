@@ -64,3 +64,7 @@ Setup: `python3 -m venv .venv && .venv/bin/pip install numpy scipy opencv-python
 - Few points: too dark, or not enough sideways movement.
 
 Remove: delete this folder. First turn the service off and delete `~/.config/systemd/user/room-scan-recorder.service`. The app only logs head positions while recording.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The headset app (WiVRn Piano) is a fork of WiVRn and stays under GPL 3 or later; this project only talks to it over adb and a socket and contains none of its code.
