@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Room scan</title>
-<style>html,body{margin:0;height:100%;background:#0b0d10;overflow:hidden;font:15px system-ui;color:#cdd3da}canvas{width:100%;height:100%;display:block;touch-action:none}#h{position:fixed;left:16px;top:12px;pointer-events:none;line-height:1.5}#h b{color:#fff}.g{color:#3ddc84}.o{color:#ffa94d}#c{position:fixed;left:16px;bottom:14px}button,input{font:inherit}button{background:#20262d;color:#fff;border:1px solid #3a434d;border-radius:6px;padding:8px 14px;margin-right:6px}</style>
+<style>html,body{margin:0;height:100%;background:#0b0d10;overflow:hidden;font:15px system-ui;color:#cdd3da}canvas{width:100%;height:100%;display:block;touch-action:none}#h{position:fixed;left:16px;top:12px;pointer-events:none;line-height:1.5}#h b{color:#fff}.g{color:#3ddc84}.o{color:#ffa94d}#c{position:fixed;left:16px;bottom:14px}button,input{font:inherit}input{vertical-align:middle}button{background:#20262d;color:#fff;border:1px solid #3a434d;border-radius:6px;padding:8px 14px;margin-right:6px}</style>
 <canvas id="v"></canvas><div id="h"><b>@TITLE@</b><br>Drag: turn. Scroll: zoom. Right-drag or Shift-drag: move.<br><span class="g">Green: marked piano.</span> <span class="o">Orange: path of your head.</span></div>
-<div id="c"><button data-v="front">Front</button><button data-v="top">Top</button><button data-v="side">Side</button> Point size <input id="s" type="range" min="1" max="12" step=".5" value="4"></div>
+<div id="c"><button data-v="front">Front</button><button data-v="top">Top</button><button data-v="side">Side</button><button id="all">Whole scan</button> Point size <input id="s" type="range" min="1" max="12" step=".5" value="4"> Cut near <input id="n" type="range" min="0" max="1" step=".002" value="0"> Cut far <input id="f" type="range" min="0" max="1" step=".002" value="1"></div>
 <script>
 const b=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));const pos=new Int16Array(b("@POS@").buffer),col=b("@COL@"),keys=@KEYS@,cams=@CAMS@;
 const cv=document.getElementById('v'),gl=cv.getContext('webgl',{antialias:true,preserveDrawingBuffer:true});
@@ -11,16 +11,18 @@ const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,'attribute ve
 gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,'precision mediump float;varying float q;uniform vec4 u;void main(){gl_FragColor=u.a>0.?vec4(u.rgb,1.):vec4(vec3(.06+.94*q),1.);}'));gl.linkProgram(pr);gl.useProgram(pr);
 const buf=d=>{const x=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,x);gl.bufferData(gl.ARRAY_BUFFER,d,gl.STATIC_DRAW);return x};
 const bp=buf(pos),bc=buf(col),bk=buf(new Float32Array(keys.flat())),bh=buf(new Float32Array(cams.flat())),L=n=>gl.getUniformLocation(pr,n),ap=gl.getAttribLocation(pr,'p'),ac=gl.getAttribLocation(pr,'c');gl.enableVertexAttribArray(ap);gl.enable(gl.DEPTH_TEST);
+// size of the scan from its middle: all of it, and without the few stray points far out
+const K=1/8000,far=[];for(let i=0;i<pos.length;i+=3)far.push(Math.hypot(pos[i],pos[i+1],pos[i+2])*K);far.sort((a,b)=>a-b);const all=far[far.length-1]||1,most=far[Math.floor(far.length*.99)]||1,val=i=>+document.getElementById(i).value;
 let yaw=.4,pit=.45,dist=2,tg=[0,0,0];
 const mul=(a,b)=>{const o=Array(16).fill(0);for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++)o[j*4+i]+=a[k*4+i]*b[j*4+k];return o};
 const axes=()=>{const a=Math.cos(yaw),s=Math.sin(yaw),c=Math.cos(pit),d=Math.sin(pit);return[[a,0,-s],[-s*d,c,-a*d],[s*c,d,a*c]]};
 function draw(){const D=devicePixelRatio||1,w=cv.width=cv.clientWidth*D,h=cv.height=cv.clientHeight*D;gl.viewport(0,0,w,h);gl.clearColor(.043,.05,.063,1);gl.clear(16640);
-const[r,u,f]=axes(),e=tg.map((v,i)=>v+f[i]*dist),dt=v=>-(v[0]*e[0]+v[1]*e[1]+v[2]*e[2]),F=1.6,V=[r[0],u[0],f[0],0,r[1],u[1],f[1],0,r[2],u[2],f[2],0,dt(r),dt(u),dt(f),1],P=[F*h/w,0,0,0,0,F,0,0,0,0,-1.004,-1,0,0,-.04,0];
-gl.uniformMatrix4fv(L('m'),false,mul(P,V));gl.uniform1f(L('s'),+document.getElementById('s').value*h/900);gl.uniform1f(L('k'),1/8000);gl.uniform4f(L('u'),0,0,0,0);
+const[r,u,f]=axes(),e=tg.map((v,i)=>v+f[i]*dist),dt=v=>-(v[0]*e[0]+v[1]*e[1]+v[2]*e[2]),F=1.6,mid=f[0]*e[0]+f[1]*e[1]+f[2]*e[2],cn=val('n'),cf=val('f'),n=Math.max(.02,cn>0?mid-most+2*most*cn:0),z=Math.max(n+.01,cf<1?mid-most+2*most*cf:mid+all+1),V=[r[0],u[0],f[0],0,r[1],u[1],f[1],0,r[2],u[2],f[2],0,dt(r),dt(u),dt(f),1],P=[F*h/w,0,0,0,0,F,0,0,0,0,-(z+n)/(z-n),-1,0,0,-2*z*n/(z-n),0];
+gl.uniformMatrix4fv(L('m'),false,mul(P,V));gl.uniform1f(L('s'),+document.getElementById('s').value*h/900);gl.uniform1f(L('k'),K);gl.uniform4f(L('u'),0,0,0,0);
 gl.bindBuffer(gl.ARRAY_BUFFER,bp);gl.vertexAttribPointer(ap,3,gl.SHORT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,bc);gl.enableVertexAttribArray(ac);gl.vertexAttribPointer(ac,1,gl.UNSIGNED_BYTE,true,0,0);gl.drawArrays(gl.POINTS,0,col.length);gl.disableVertexAttribArray(ac);
 gl.uniform1f(L('k'),1);gl.disable(gl.DEPTH_TEST);for(const[x,n,c]of[[bk,keys.length,[.24,.86,.52]],[bh,cams.length,[1,.66,.3]]]){gl.uniform4f(L('u'),...c,1);gl.bindBuffer(gl.ARRAY_BUFFER,x);gl.vertexAttribPointer(ap,3,gl.FLOAT,false,0,0);gl.drawArrays(gl.LINE_STRIP,0,n)}gl.enable(gl.DEPTH_TEST)}
 let dr=null;cv.onpointerdown=e=>{dr=[e.clientX,e.clientY,e.button==2||e.shiftKey];cv.setPointerCapture(e.pointerId)};cv.onpointerup=()=>dr=null;cv.oncontextmenu=e=>e.preventDefault();
 cv.onpointermove=e=>{if(!dr)return;const x=e.clientX-dr[0],y=e.clientY-dr[1];dr[0]=e.clientX;dr[1]=e.clientY;if(dr[2]){const[r,u]=axes(),k=dist/cv.clientHeight*1.25;tg=tg.map((v,i)=>v-r[i]*x*k+u[i]*y*k)}else{yaw-=x*.006;pit=Math.max(-1.55,Math.min(1.55,pit+y*.006))}draw()};
-cv.addEventListener('wheel',e=>{e.preventDefault();dist=Math.max(.15,Math.min(12,dist*Math.exp(e.deltaY*.001)));draw()},{passive:false});
-document.querySelectorAll('[data-v]').forEach(x=>x.onclick=()=>{[yaw,pit]={front:[0,.35],top:[0,1.55],side:[1.5,.1]}[x.dataset.v];draw()});document.getElementById('s').oninput=draw;onresize=draw;draw();
+cv.addEventListener('wheel',e=>{e.preventDefault();dist=Math.max(.15,Math.min(Math.max(12,4*all),dist*Math.exp(e.deltaY*.001)));draw()},{passive:false});
+document.querySelectorAll('[data-v]').forEach(x=>x.onclick=()=>{[yaw,pit]={front:[0,.35],top:[0,1.55],side:[1.5,.1]}[x.dataset.v];draw()});for(const i of['s','n','f'])document.getElementById(i).oninput=draw;document.getElementById('all').onclick=()=>{tg=[0,0,0];dist=most*1.95;document.getElementById('n').value=0;document.getElementById('f').value=1;draw()};onresize=draw;draw();
 </script></html>

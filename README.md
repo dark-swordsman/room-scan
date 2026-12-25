@@ -7,7 +7,7 @@ Makes a 3D point cloud of a room from the Quest 2's passthrough view, using a sc
 1. Lights on. In WiVRn Piano (piano11 or later): both thumbsticks > Debug. "PC recorder" should say "ready".
 2. Press Record. After a 3 second countdown the room fills the view. Surfaces turn blue as they are measured, brighter where more pictures agree. Move slowly, sideways as well as turning.
 3. **It only stops when you press A.** B cancels and deletes the recording.
-4. The scan opens in Firefox a few seconds later. Everything is in `scans/<time>/`: `room-3d.html`, `room.ply` (Blender, MeshLab), `spots.npz` (details for Find my room), `live.log`, the video and the head positions.
+4. The scan opens in Firefox a few seconds later. Everything is in `scans/<time>/`: `room-3d.html`, `room.ply` (Blender, MeshLab), `spots.npz` (details for Find my room), `live.log`, the video and the head positions. In the 3D page, "Whole scan" zooms out to show everything, and the "Cut near" and "Cut far" sliders hide what is in front of or behind the part you want to see.
 
 Plain walls without any pattern may stay unpainted: there is nothing on them to measure.
 
