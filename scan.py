@@ -4,6 +4,7 @@ Usage: scan.py scans/<time> [--fps 10] [--scale 4] [--views 3] [--voxel 0.005]""
 import argparse, base64, json, pathlib, re, struct, subprocess as sp, time
 from concurrent.futures import ThreadPoolExecutor
 import cv2, numpy as np, cupy as cp
+import output
 from depth import Depth, visible
 from core import W, H, Poses, Tracks, project, summary
 ap = argparse.ArgumentParser(); ap.add_argument('dir', type=pathlib.Path)
@@ -98,17 +99,5 @@ for ref in range(N):
 P, C, I = (cp.concatenate(x) for x in zip(*pts)); lo = P.min(0); q = cp.floor((P-lo)/a.voxel).astype(cp.int64); dim = q.max(0)+1; key = (q[:, 0]*dim[1]+q[:, 1])*dim[2]+q[:, 2]
 u, inv_ = cp.unique(key, return_inverse=True); W_ = cp.bincount(inv_, I); keep = cp.bincount(inv_) >= 2
 m = cp.stack([cp.bincount(inv_, P[:, k]*I) for k in range(3)], 1)/W_[:, None]; col = cp.bincount(inv_, C*I)/W_; m, col = m[keep].get(), col[keep].get()
-if len(m) > 900000: z = np.random.default_rng(0).choice(len(m), 900000, replace=False); m, col = m[z], col[z]
-col = np.clip(255*(col/255)**.55, 0, 255).astype('u1'); out = a.dir/a.out; out.mkdir(exist_ok=True, parents=True)
-with open(out/'room.ply', 'wb') as f:
-    f.write(f'ply\nformat binary_little_endian 1.0\nelement vertex {len(m)}\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n'.encode())
-    z = np.empty(len(m), dtype=[('p', '<f4', 3), ('c', 'u1', 3)]); z['p'] = m; z['c'] = col[:, None]; f.write(z.tobytes())
-mid = np.median(m, 0); keys = []
-if (a.dir/'box.txt').exists():
-    v = [float(x) for x in re.findall(r'-?\d+\.\d+(?:e-?\d+)?', (a.dir/'box.txt').read_text().split('saved:')[1])]; c_, y_, w_, d_ = np.array(v[:3]), v[3], v[4], v[5]; X_, Z_ = np.array([np.cos(y_), 0, -np.sin(y_)]), np.array([np.sin(y_), 0, np.cos(y_)])
-    keys = [(c_+X_*w_/2*i-Z_*d_*j-mid).round(4).tolist() for i, j in ((-1, 0), (1, 0), (1, 1), (-1, 1), (-1, 0))]
-b = lambda x: base64.b64encode(x.tobytes()).decode(); sc = min(8000, 32000/np.abs(m-mid).max())
-html = (pathlib.Path(__file__).parent/'viewer.html').read_text().replace('8000', f'{sc:.3f}')
-for k, v in {'@TITLE@': f'Room scan: {N} frames, {len(m):,} points', '@POS@': b(((m-mid)*sc).astype('<i2')), '@COL@': b(col), '@KEYS@': json.dumps(keys), '@CAMS@': json.dumps((O.mean(1)-mid).round(4).tolist())}.items(): html = html.replace(k, v)
-(out/'room-3d.html').write_text(html); np.savez(out/'cameras.npz', O=O, R=R, lens=th, t=tt)
+out = a.dir/a.out; m = output.write(out, m, col, O.mean(1), a.dir/'box.txt', f'{N} frames'); np.savez(out/'cameras.npz', O=O, R=R, lens=th, t=tt)
 say(f'{len(m)} points kept, size {np.round(np.ptp(np.percentile(m,[2,98],axis=0),axis=0),2).tolist()} m -> {out/"room-3d.html"}')

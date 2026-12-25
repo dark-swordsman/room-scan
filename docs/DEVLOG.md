@@ -16,6 +16,9 @@ Raw material for a write-up or video. Numbers come from the test notes; "simulat
 10. **dark's idea: borrow from SLAM.** Recognise distinct details instead of matching surfaces. 3-second pieces: 33 of 33 in the right place, most within 1 cm. The surfaces were fuzzy by several centimetres, but the details in the pictures are sharp.
 11. **Live.** The video is read while looking around. Each frame carries its number as a small blue bar code, so the PC knows which head position belongs to it. Simulated: 1.6 s of looking plus 0.5 to 0.8 s of waiting, instead of 5 s plus 11 s.
 
+12. **First live try on the headset.** It found the room, but slowly: the frame number strip disappeared on bright walls, so 6 of 10 pictures could not be used. Fixed with a black background behind the strip.
+13. **dark: paint the room, not the view.** The first progress display was a grid around the head. Now the PC measures surfaces while recording and the headset paints them in blue, fixed in the room, brighter where better measured. Blue leaks into red by only 3% on the real headset (1 step for every 36). Simulated: paint about 55 ms after a picture arrives.
+
 ## Things that surprised us
 
 - The screen recording runs at 45 frames a second, but the cameras only give 30: every third frame is a repeat, moved to fit the head. Found by comparing camera grain.

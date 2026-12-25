@@ -14,7 +14,7 @@ def save(scan, box=None):
         (ROOM/'old').mkdir(exist_ok=True)
         for x in ('room.ply', 'things.json', 'spots.npz'):
             if (ROOM/x).exists(): shutil.copy(ROOM/x, ROOM/'old'/x)
-    import landmarks; spots = landmarks.build(*landmarks.read(scan, 5), json.loads((HERE/'lens.json').read_text())['lens'])
+    import landmarks; spots = dict(np.load(scan/'spots.npz')) if (scan/'spots.npz').exists() else landmarks.build(*landmarks.read(scan, 5), json.loads((HERE/'lens.json').read_text())['lens'])
     ROOM.mkdir(exist_ok=True); shutil.copy(scan/'room.ply', ROOM/'room.ply'); np.savez(ROOM/'spots.npz', **spots); (ROOM/'things.json').write_text(json.dumps(things, indent=1))
 def locate(S, p, at, tries=4):
     """Match from several random turns. Returns the turn and shift (new -> saved) and how much to trust them; at: the place that matters"""

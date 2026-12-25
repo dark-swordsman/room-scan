@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Find my room while looking around: decodes the headset's screen as it arrives, and stops when the match is sure.
-Started by recorder.py. Usage: live.py <folder> <ident> <seconds> <adb serial>; the app's log lines come in on stdin."""
-import json, pathlib, queue, subprocess as sp, sys, threading, time
+"""Works on the headset's screen while it arrives. Started by recorder.py; the app's log lines come in on stdin.
+live.py find <folder> <adb serial> <ident>               find the saved room, stop when the match is sure
+live.py scan <folder> <adb serial> <pictures/s> <size>   record a room until the app says stop, painting what is measured"""
+import json, pathlib, queue, socket, subprocess as sp, sys, threading, time
 T0 = time.time(); import numpy as np
-from core import W, H, FLIP, project
-import find, landmarks
+from core import W, H, FLIP, project, ray
+import find, landmarks, output
 Q = 4; w, h = W//Q, H//Q                     # decoded at 1/4 size
 CELLS = 20; BAR_X = .5; BAR_Y = .65; BAR_H = .035    # the frame number strip, in the app's picture coordinates (-1..1)
-AZ, EL, EL0, STEP = 24, 5, -60, 20                  # directions shown as done: 24 x 5 fields
+LEVELS = (1, 4, 10, 25)                             # pictures that measured a square, for each step in brightness
+CELL = .06; PORT = 47600                            # paint: size of a square, and where the app connects. Same in scan_paint.h
 def code(n):
     """12 bit frame number with a checksum, between fixed marks: must match the app's shader values"""
     n &= 4095; c = (n ^ n >> 4 ^ n >> 8 ^ 5) & 15; return 0b101 << 17 | n << 5 | c << 1 | 1
@@ -35,90 +37,179 @@ def rows_to_pose(r):
         O.append(r[3+7*e:6+7*e]); x, y, z, c = r[6+7*e:10+7*e]/np.linalg.norm(r[6+7*e:10+7*e])
         R.append(np.array([[1-2*(y*y+z*z), 2*(x*y-z*c), 2*(x*z+y*c)], [2*(x*y+z*c), 1-2*(x*x+z*z), 2*(y*z-x*c)], [2*(x*z-y*c), 2*(y*z+x*c), 1-2*(x*x+y*y)]])@FLIP)
     return np.array(O), np.array(R)
-class Cover:
-    """Which directions are done: looked at for a while, or enough solid points in them"""
-    def __init__(s): s.t = np.zeros((AZ, EL)); az, el = np.meshgrid(np.radians((np.arange(AZ)+.5)*360/AZ-180), np.radians(EL0+STEP*(np.arange(EL)+.5)), indexing='ij'); s.dir = np.stack([np.sin(az)*np.cos(el), np.sin(el), -np.cos(az)*np.cos(el)], -1)
-    def look(s, R, dt, got): s.t += dt*(s.dir@R[:, 2] > np.cos(np.radians(32)))*(1 if got > 150 else .4)
-    def hex(s): return f"{int(''.join('1' if b else '0' for b in (s.t > .5).ravel()), 2):0{AZ*EL//4}x}"
-def main(folder, ident, secs, serial):
-    folder = pathlib.Path(folder); say = lambda **k: print(json.dumps(k), flush=True); log = open(folder/'live.log', 'w'); note = lambda *m: print(f'[{time.time()-T0:5.2f}s]', *m, file=log, flush=True)
-    lens = json.loads((find.HERE/'lens.json').read_text())['lens']; poses = {}; fov = []; ended = threading.Event(); window = [0, float('inf')]
-    sh = sp.Popen(['adb', '-s', serial, 'shell'], stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL, text=True)
-    def prop(name, value): sh.stdin.write(f"setprop {name} '{value}'\n"); sh.stdin.flush()
-    def listen():
+def strip_mask(lens, fov):
+    """1/4 size: True where neither eye has the black strip"""
+    yy, xx = np.mgrid[:h, :w]; keep = np.ones((h, w), bool); l, r, u, d = np.tan(fov)
+    for e, (a, b) in enumerate(((l, r), (-r, -l))):
+        q = ray([*lens, e], (xx+.5)*Q-.5, (yy+.5)*Q-.5); z = np.maximum(q[..., 2], 1e-3); nx, ny = (q[..., 0]/z-a)/(b-a)*2-1, (-q[..., 1]/z-u)/(d-u)*2-1; keep &= ~((np.abs(nx) < .62)&(np.abs(ny-BAR_Y) < .09))
+    return keep
+class Stream:
+    """Pictures with the head position that belongs to each, as they come in"""
+    def __init__(s, folder, serial, rate, bitrate, note):
+        s.note, s.serial, s.gap = note, serial, 1e9/rate; s.lens = json.loads((find.HERE/'lens.json').read_text())['lens']; s.poses = {}; s.newest = 0; s.fov = []; s.window = [0, float('inf')]; s.ended = threading.Event(); s.cancelled = False
+        s.out = queue.Queue(); s.seen = s.unread = s.late = s.behind = 0; s.begin_wall = None; threading.Thread(target=s.listen, daemon=True).start()
+        s.rec = sp.Popen(['adb', '-s', serial, 'exec-out', f'screenrecord --output-format=h264 --size 3664x1920 --bit-rate {bitrate} --time-limit 0 -'], stdout=sp.PIPE, stderr=sp.DEVNULL)
+        s.dec = sp.Popen(['ffmpeg', '-v', 'error', '-fflags', 'nobuffer', '-flags', 'low_delay', '-probesize', '4096', '-analyzeduration', '0', '-hwaccel', 'cuda', '-f', 'h264', '-i', '-', '-vf', f'scale={2*w}:{h}:flags=area,format=gbrp', '-fps_mode', 'passthrough', '-flush_packets', '1', '-f', 'rawvideo', '-'], stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(folder/'ffmpeg.log', 'w'))
+        s.keep = open(folder/'video.h264', 'wb'); threading.Thread(target=s.pump, daemon=True).start(); threading.Thread(target=s.decode, daemon=True).start()
+    def listen(s):
         for l in sys.stdin:
             try:
-                if 'scanpose ' in l: r = np.array(l.split('scanpose ')[1].split(), float); poses[int(r[17])&4095] = r
-                elif 'scanfov ' in l: fov[:] = [float(x) for x in l.split('scanfov ')[1].split()[:4]]
-                elif 'scanrec start ' in l: window[:] = [int(x) for x in l.split('scanrec start ')[1].split()[1:3]]
-                elif 'scanrec stop' in l or 'scanrec cancel' in l: break
+                if 'scanpose ' in l: r = np.array(l.split('scanpose ')[1].split(), float); s.poses[int(r[17])] = r; s.newest = int(r[17])
+                elif 'scanfov ' in l: s.fov = [float(x) for x in l.split('scanfov ')[1].split()[:4]]
+                elif 'scanrec start ' in l: s.window = [int(x) for x in l.split('scanrec start ')[1].split()[1:3]]
+                elif 'scanrec stop' in l:
+                    v = l.split('scanrec stop')[1].split()
+                    if v: s.window[1] = min(s.window[1], int(v[0]))
+                    break
+                elif 'scanrec cancel' in l: s.cancelled = True; break
             except (ValueError, IndexError): pass
-        ended.set()
-    threading.Thread(target=listen, daemon=True).start()
-    rec = sp.Popen(['adb', '-s', serial, 'exec-out', f'screenrecord --output-format=h264 --size 3664x1920 --bit-rate 25000000 --time-limit {secs+5} -'], stdout=sp.PIPE, stderr=sp.DEVNULL)
-    dec = sp.Popen(['ffmpeg', '-v', 'error', '-fflags', 'nobuffer', '-flags', 'low_delay', '-probesize', '4096', '-analyzeduration', '0', '-hwaccel', 'cuda', '-f', 'h264', '-i', '-', '-vf', f'scale={2*w}:{h}:flags=area,format=gbrp', '-fps_mode', 'passthrough', '-flush_packets', '1', '-f', 'rawvideo', '-'], stdin=sp.PIPE, stdout=sp.PIPE, stderr=log)
-    def pump():
-        with open(folder/'video.h264', 'wb') as keep:
-            while b := rec.stdout.read1(1 << 18):
-                keep.write(b)
-                try: dec.stdin.write(b); dec.stdin.flush()
-                except (BrokenPipeError, ValueError): break
-        try: dec.stdin.close()
+        s.ended.set()
+    def pump(s):
+        while b := s.rec.stdout.read1(1 << 18):
+            s.keep.write(b)
+            try: s.dec.stdin.write(b); s.dec.stdin.flush()
+            except (BrokenPipeError, ValueError): break
+        s.keep.close()
+        try: s.dec.stdin.close()
         except OSError: pass
-    threading.Thread(target=pump, daemon=True).start()
-    frames = queue.Queue(maxsize=90)
-    def decode():
-        n = 3*h*2*w
-        while len(b := dec.stdout.read(n)) == n:
-            try: frames.put((time.time(), np.frombuffer(b, 'u1').reshape(3, h, 2*w)), timeout=1)
-            except queue.Full: pass
-        frames.put(None)
-    threading.Thread(target=decode, daemon=True).start()
-    things = json.loads((find.ROOM/'things.json').read_text()); box = things['piano']; at = np.array(box['origin'] if box else [0., 0, 0]); room = dict(np.load(find.ROOM/'spots.npz')); spots = landmarks.Spots(lens); note('ready')
-    cover = Cover(); strip = None; used = seen = unread = late = 0; last = first = None; answers = []; job = None; result = None; lag = []; sent = 0; begin_wall = None; el = 0
+    def pose(s, n):
+        """head position for the 12 bit number in a picture; None if it can't belong to a picture arriving now"""
+        for _ in range(10):
+            k = s.newest-((s.newest-n) % 4096)
+            if k in s.poses and s.newest-k < 1500: return s.poses[k]
+            if (n-s.newest) % 4096 > 60: return None     # not simply a line that is still on its way
+            time.sleep(.005)
+        return None
+    def decode(s):
+        size = 3*h*2*w; strip = None; last = 0
+        while len(b := s.dec.stdout.read(size)) == size:
+            wall = time.time(); s.seen += 1
+            if not s.fov: continue
+            if strip is None: strip = Strip(s.lens, s.fov); s.mask = strip_mask(s.lens, s.fov); landmarks.MASK = landmarks.MASK*s.mask
+            G, B, R = np.frombuffer(b, 'u1').reshape(3, h, 2*w); n = strip.read(B[:, :w], R[:, :w])
+            if n is None: s.unread += 1; continue
+            r = s.pose(n)
+            if r is None: s.late += 1; continue
+            t = r[0]+r[1]
+            if t < s.window[0]: continue
+            if t > s.window[1]: break
+            s.begin_wall = s.begin_wall or wall; behind = s.out.qsize()
+            if t <= last or t-last < s.gap*.93*(1 if behind < 8 else 2 if behind < 40 else 4): continue
+            s.behind += behind >= 8; last = t; s.out.put((wall, t, R, *rows_to_pose(r)))
+        s.out.put(None)
+    def pictures(s):
+        """(arrival, time, red picture, positions, rotations) until the app stops and everything is read"""
+        idle = 0
+        while True:
+            try: x = s.out.get(timeout=.2)
+            except queue.Empty:
+                idle = idle+1 if s.ended.is_set() else 0
+                if idle > 5: return       # stopped, and nothing has come in for a second
+                continue
+            if x is None: return
+            yield x
+    def close(s): s.rec.kill(); s.dec.kill()
+    def report(s, used, lag): s.note(f'{s.seen} pictures, {s.unread} without a readable number, {s.late} without a head position, {used} used, {s.behind} times behind; delay from arrival to done {np.median(lag)*1000 if lag else 0:.0f} ms')
+def eyes(red): return np.ascontiguousarray(np.stack([red[:, :w], red[:, w:]]))
+def do_find(folder, serial, ident, note, say):
+    s = Stream(folder, serial, 8, 25_000_000, note); sh = sp.Popen(['adb', '-s', serial, 'shell'], stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL, text=True)
+    things = json.loads((find.ROOM/'things.json').read_text()); box = things['piano']; at = np.array(box['origin'] if box else [0., 0, 0]); room = dict(np.load(find.ROOM/'spots.npz')); spots = landmarks.Spots(s.lens); note('ready')
+    answers = []; job = None; result = None; lag = []; used = 0; first = None; el = 0
     def attempt(b, t):
-        t1 = time.time(); b = b.solve(); q = b and landmarks.locate(room, b, lens)
+        t1 = time.time(); b = b.solve(); q = b and landmarks.locate(room, b, s.lens)
         if not q: return note(f'nothing recognised after {t:.1f}s')
         here = q[0].T@(at-q[1]); answers.append((t, *q[:2], here, q[2])); note(f'match after {t:.1f}s of looking: {q[2]}, box at {np.round(here, 3).tolist()}, took {time.time()-t1:.2f}s')
     def good(): return len(answers) >= 2 and all(landmarks.trusted(a[4]) for a in answers[-2:]) and np.linalg.norm(answers[-1][3]-answers[-2][3]) < .02
-    def copy(s): c = landmarks.Spots(lens); c.F, c.O, c.R, c.M, c.dirs, c.off = (list(x) for x in (s.F, s.O, s.R, s.M, s.dirs, s.off)); return c
-    while True:
-        try: item = frames.get(timeout=.2)
-        except queue.Empty:
-            if ended.is_set(): break
-            continue
-        if item is None: break
-        seen += 1; wall, f = item
-        if ended.is_set() and frames.qsize() == 0: break
-        if not fov: continue
-        strip = strip or Strip(lens, fov); G, B, Rd = f; n = strip.read(B[:, :w], Rd[:, :w])
-        if n is None: unread += 1; continue
-        for _ in range(20):
-            if n in poses: break
-            time.sleep(.005)
-        r = poses.get(n)
-        if r is None: late += 1; continue
-        t = r[0]+r[1]
-        if t < window[0] or t > window[1]: continue
-        first = first or t
-        if begin_wall is None: begin_wall = time.time(); note('looking started')
-        if last and (t-last < 120e6 or (frames.qsize() > 8 and t-last < 300e6)): continue       # up to 8 pictures a second, fewer when behind
-        dt = min(.3, (t-last)/1e9) if last else .12; last = t; O, R = rows_to_pose(r); spots.add(np.ascontiguousarray(np.stack([Rd[:, :w], Rd[:, w:]])), O, R); used += 1; lag.append(time.time()-wall)
-        cover.look(R[0], dt, len(spots.F[-2][0])); el = (t-first)/1e9
-        if time.time()-sent > .25: prop('debug.roomscan.live', f'{ident} {cover.hex()}'); sent = time.time()
+    def copy(x): c = landmarks.Spots(s.lens); c.F, c.O, c.R, c.M, c.dirs, c.off = (list(y) for y in (x.F, x.O, x.R, x.M, x.dirs, x.off)); return c
+    for wall, t, red, O, R in s.pictures():
+        if first is None: first = t; note('looking started')
+        spots.add(eyes(red), O, R); used += 1; lag.append(time.time()-wall); el = (t-first)/1e9
         if job is None or not job.is_alive():
             if good(): result = answers[-1]; break
             if el > 1.2: job = threading.Thread(target=attempt, args=(copy(spots), el)); job.start()
     if job: job.join()
+    if s.cancelled: return s.close()
     if result is None and good(): result = answers[-1]
     if result is None and used > 3:                                                        # time is up: one last try with everything
         attempt(spots, el)
         if answers and landmarks.trusted(answers[-1][4]): result = answers[-1]
-    note(f'{seen} pictures, {unread} without a readable number, {late} without a head position, {used} used; delay from arrival to done {np.median(lag)*1000 if lag else 0:.0f} ms')
+    s.report(used, lag)
     if result and box:
-        el, R, sh_, here, q = result; turn = np.arctan2(R[0, 2], R[0, 0]); yaw = float((box['yaw']-turn+np.pi) % (2*np.pi)-np.pi)
-        prop('debug.roomscan.box', f"{ident} {' '.join(f'{x:.4f}' for x in (*here, yaw, box['width'], box['depth']))}")
-        say(found=True, moved_m=float(np.linalg.norm(here-at)), turn_deg=float(np.degrees(turn)), match=q, looked_s=el, waited_s=time.time()-begin_wall-el, box=[*map(float, here), yaw], transform=dict(turn=float(turn), shift=sh_.tolist()))
-    else: say(found=False, pictures=seen, unreadable=unread, used=used, last=answers[-1][4] if answers else None)
-    sh.stdin.close(); sh.wait(timeout=5); rec.kill(); dec.kill()
-if __name__ == '__main__': main(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
+        el, R, shift, here, q = result; turn = np.arctan2(R[0, 2], R[0, 0]); yaw = float((box['yaw']-turn+np.pi) % (2*np.pi)-np.pi)
+        sh.stdin.write(f"setprop debug.roomscan.box '{ident} {' '.join(f'{x:.4f}' for x in (*here, yaw, box['width'], box['depth']))}'\n"); sh.stdin.flush()
+        say(found=True, moved_m=float(np.linalg.norm(here-at)), turn_deg=float(np.degrees(turn)), match=q, looked_s=el, waited_s=time.time()-s.begin_wall-el, box=[*map(float, here), yaw], transform=dict(turn=float(turn), shift=shift.tolist()))
+    else: say(found=False, pictures=s.seen, unreadable=s.unread, used=used, last=answers[-1][4] if answers else None)
+    sh.stdin.close(); sh.wait(timeout=5); s.close()
+
+class Paint:
+    """Sends the squares to paint to the app, which connects through adb reverse"""
+    def __init__(p, serial):
+        p.all = []; p.have = {}; p.lock = threading.Lock(); p.sock = socket.create_server(('127.0.0.1', PORT)); sp.run(['adb', '-s', serial, 'reverse', f'tcp:{PORT}', f'tcp:{PORT}'], stdout=sp.DEVNULL); threading.Thread(target=p.serve, daemon=True).start()
+    def serve(p):
+        while True:
+            c, _ = p.sock.accept(); sent = 0
+            try:
+                while True:
+                    with p.lock: new = p.all[sent:]; sent = len(p.all)
+                    if new: c.sendall(np.array(new, '<i2').tobytes())
+                    time.sleep(.05)
+            except OSError: c.close()                    # it will connect again and get everything from the start
+    def add(p, pts, eye):
+        """pts: measured points seen from eye. One layer of paint: nothing directly in front of or behind existing paint"""
+        k, i, n = np.unique(np.floor(pts/CELL).astype(int), axis=0, return_inverse=True, return_counts=True); i = i.ravel(); mean = np.stack([np.bincount(i, pts[:, c]) for c in range(3)], 1)/n[:, None]; ok = n >= 3; new = []
+        ray_ = mean-eye; ray_ /= np.linalg.norm(ray_, axis=1, keepdims=True); steps = np.floor((mean[:, None]+ray_[:, None]*(np.array([-2, -1, 1, 2])*CELL)[None, :, None])/CELL).astype(int)
+        for q in np.flatnonzero(ok):
+            a = tuple(k[q].tolist())
+            if a not in p.have: a = next((x for x in map(tuple, steps[q].tolist()) if x in p.have), a)
+            n_ = p.have[a] = p.have.get(a, 0)+1
+            if n_ in LEVELS: new.append((*a, LEVELS.index(n_)))      # sent again when it gets better
+        with p.lock: p.all += new
+class Scene:
+    """Depth of every picture, and the points that several pictures agree on"""
+    def __init__(s, lens, S):
+        import cupy; from depth import Depth
+        global cp; cp = cupy; s.S = S; s.d = Depth(lens, S); s.lens = [float(x) for x in lens]; s.O, s.R, s.tex, s.Z = [], [], [], []; s.key = s.sum = None; s.todo = []
+    def hide(s, keep): k = s.S//Q; d = s.d; g = keep[:d.h*k, :d.w*k].reshape(d.h, k, d.w, k).all((1, 3)); d.G = d.G&cp.asarray(g); d.Gc = d.G.astype(cp.uint8)
+    def add(s, im, O, R):
+        d, S = s.d, s.S; k = S//Q; im = im.reshape(2, h//k, k, w//k, k).mean((2, 4)) if k > 1 else im; im = cp.asarray(im, dtype=cp.float32); g = cp.log1p(im); tex = [d.texture(g[e]) for e in (0, 1)]; src = [(O[1], R[1], 1, tex[1])]; pts = np.zeros((0, 3)); c = []
+        if s.O:
+            base = np.linalg.norm(np.array(s.O)-O[0], axis=1); ang = np.degrees(np.arccos(np.clip(np.array(s.R)[:, :, 2]@R[0][:, 2], -1, 1))); src += [(s.O[k], s.R[k], 0, s.tex[k]) for k in [k for k in np.argsort(np.abs(base-.14))[:200] if .05 < base[k] < .35 and ang[k] < 25][:4]]
+            c = np.flatnonzero((ang < 35)&(base < .8)); c = c[np.linspace(0, len(c)-1, min(len(c), 12)).astype(int)] if len(c) else c
+        Z = d.sweep(g[0], O[0], R[0], src); v, u = cp.nonzero(Z)
+        if len(c) >= 2 and len(v):
+            z = Z[v, u]; Rc, Oc = (cp.asarray(np.array([x[k] for k in c]), dtype=cp.float32) for x in (s.R, s.O)); P = (d.rays[v, u]*z[:, None])@cp.asarray(R[0].T, dtype=cp.float32)+cp.asarray(O[0], dtype=cp.float32)
+            q = cp.einsum('nji,npj->npi', Rc, P[None]-Oc[:, None]); x, y = project(cp, [*s.lens, 0], q); x, y = cp.rint((x+.5)/S-.5).astype(int), cp.rint((y+.5)/S-.5).astype(int)
+            inn = (q[..., 2] > .05)&(x >= 0)&(x < d.w)&(y >= 0)&(y < d.h); x, y = x.clip(0, d.w-1), y.clip(0, d.h-1); other = cp.stack([s.Z[k] for k in c])[cp.arange(len(c))[:, None], y, x]; dist = cp.linalg.norm(q, axis=2)
+            agree = inn&(other > 0)&(cp.abs(other-dist) < .015*dist); P2 = cp.einsum('npj,nij->npi', d.rays[y, x]*other[..., None], Rc)+Oc[:, None]; n = agree.sum(0); ok = n >= 2; P = (P+(P2*agree[..., None]).sum(0))[ok]/(n[ok]+1)[:, None]
+            s.todo.append(cp.concatenate([P, im[0][v[ok], u[ok]][:, None], (n[ok]+1.)[:, None]], 1).astype(cp.float32)); pts = P.get().astype(float)
+            if len(s.todo) >= 40: s.merge()
+        s.O.append(O[0]); s.R.append(R[0]); s.tex.append(tex[0]); s.Z.append(Z); return pts
+    def merge(s, voxel=.01):
+        """keep one averaged point per cubic centimetre, so long recordings fit in memory"""
+        if not s.todo: return
+        x = cp.concatenate(s.todo); s.todo = []; i = cp.floor(x[:, :3]/voxel).astype(cp.int64)+(1 << 20); key = (i[:, 0] << 42)|(i[:, 1] << 21)|i[:, 2]; wt = x[:, 4]; v = cp.concatenate([x[:, :4]*wt[:, None], wt[:, None], cp.ones((len(x), 1), cp.float32)], 1).astype(cp.float64)
+        if s.key is not None: key, v = cp.concatenate([s.key, key]), cp.concatenate([s.sum, v])
+        s.key, j = cp.unique(key, return_inverse=True); s.sum = cp.stack([cp.bincount(j, v[:, c], len(s.key)) for c in range(6)], 1)
+    def finish(s): s.merge(); k = s.sum[s.sum[:, 5] >= 2]; return (k[:, :3]/k[:, 4:5]).get(), (k[:, 3]/k[:, 4]).get()
+def do_scan(folder, serial, rate, size, note, say):
+    s = Stream(folder, serial, min(15, max(5, rate)), 40_000_000, note); paint = Paint(serial); scene = Scene(s.lens, 4 if size <= 4 else 8); spots = landmarks.Spots(s.lens); note('ready'); todo = queue.Queue(); lag = []; cams = []; first = None
+    def learn():                          # details for Find my room, on the CPU; may lag behind the paint
+        while (x := todo.get()) is not None: spots.add(*x)
+    job = threading.Thread(target=learn); job.start(); lastO = lastR = None
+    for wall, t, red, O, R in s.pictures():
+        if first is None: first = t; note('recording started')
+        if lastO is not None and np.linalg.norm(O[0]-lastO) < .02 and lastR[:, 2]@R[0][:, 2] > np.cos(np.radians(2)): continue    # holding still adds nothing
+        lastO, lastR = O[0], R[0]; im = eyes(red); scene.hide(s.mask) if not cams else None; pts = scene.add(im, O, R); lag.append(time.time()-wall); cams.append(O.mean(0))
+        if len(pts): paint.add(pts, O[0])
+        if len(cams) % 2 == 0: todo.put((im, O, R))       # half of the pictures are plenty for details
+        if len(cams) % 50 == 0: note(f'{(t-first)/1e9:.0f}s: {len(cams)} pictures, {len(paint.have)} squares painted ({len(paint.have)*CELL**2:.1f} m2), details {todo.qsize()} behind')
+    s.close(); todo.put(None)
+    if s.cancelled: return
+    if len(cams) < 10: s.report(len(cams), lag); say(ok=False, pictures=s.seen, unreadable=s.unread, used=len(cams)); return
+    m, col = scene.finish(); m = output.write(folder, m, col, np.array(cams), folder/'box.txt', f'{len(cams)} frames'); note(f'{len(m)} points written'); job.join(); found = spots.solve(); s.report(len(cams), lag)
+    if found: np.savez(folder/'spots.npz', **found); note(f"{len(found['X'])} details, error {found['err']:.1f} px")
+    say(ok=True, seconds=(t-first)/1e9, frames=len(cams), points=len(m), painted_m2=len(paint.have)*CELL**2, details=len(found['X']) if found else 0, error_px=float(found['err']) if found else None, finish_s=time.time()-wall)
+if __name__ == '__main__':
+    mode, folder, serial, *rest = sys.argv[1:]; folder = pathlib.Path(folder); log = open(folder/'live.log', 'w'); note = lambda *m: print(f'[{time.time()-T0:6.2f}s]', *m, file=log, flush=True); say = lambda **k: print(json.dumps(k), flush=True)
+    if mode == 'find': do_find(folder, serial, int(rest[0]), note, say)
+    else: do_scan(folder, serial, int(rest[0]), int(rest[1]), note, say)

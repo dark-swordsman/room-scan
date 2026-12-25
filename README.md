@@ -4,22 +4,22 @@ Makes a 3D point cloud of a room from the Quest 2's passthrough view, using a sc
 
 ## Use
 
-1. Lights on. In WiVRn Piano (piano4 or later): both thumbsticks > Debug. "PC recorder" should say "ready".
-2. Set the length (20 s by default) and press Record. After a 3 second countdown the controllers buzz and the room fills the view. Move slowly, sideways as well as turning. They buzz again at the end. B cancels.
-3. The scan opens in Firefox by itself; the Debug page shows progress and the result. Everything is kept in `scans/<time>/`: `room-3d.html`, `room.ply` (Blender, MeshLab), `scan.log`, the video and the head positions.
+1. Lights on. In WiVRn Piano (piano9 or later): both thumbsticks > Debug. "PC recorder" should say "ready".
+2. Press Record. After a 3 second countdown the room fills the view. Surfaces turn blue as they are measured, brighter where more pictures agree. Move slowly, sideways as well as turning.
+3. **It only stops when you press A.** B cancels and deletes the recording.
+4. The scan opens in Firefox a few seconds later. Everything is in `scans/<time>/`: `room-3d.html`, `room.ply` (Blender, MeshLab), `spots.npz` (details for Find my room), `live.log`, the video and the head positions.
 
-Set "Frames per second" (5 to 30, piano5 or later) on the same page for how many frames the scan uses. "Resolution" (piano6 or later) sets the picture size per side. Both only affect the processing: the video always keeps every frame at full size, so one recording can be redone with any setting.
+Plain walls without any pattern may stay unpainted: there is nothing on them to measure.
 
-Line up two scans: `.venv/bin/python match.py scans/<saved>/room.ply scans/<new>/room.ply`. It prints how far the new one is from the saved one. `--blind 5` turns and moves the new scan by random amounts first, to test it.
-
-Measure the lens again: `.venv/bin/python lens.py scans/<time> scans/<time>`. It writes `lens.json`, which `scan.py` uses.
-
-Record for as long as you like: switch on "Stop by hand" (piano8 or later) and press A when done, up to 5 minutes. Long recordings use fewer frames a second, to fit in graphics memory.
+The PC side is `recorder.py` (starts `live.py` for each recording), run by the user service `room-scan-recorder`:
+- Log: `journalctl --user -u room-scan-recorder -f`
+- Off: `systemctl --user disable --now room-scan-recorder` (on: `enable --now`)
+- It only records after the button is pressed. It talks to the headset over wireless adb, and the paint uses port 47600 on this PC only.
 
 ### Put the piano box back after a restart (piano8 or later)
 
 1. Once: Debug > Record the whole room (30 s, floor and walls), then Mark the piano, then Debug > Save as my room. Don't restart the app in between. Saving takes about half a minute.
-2. After a restart: Debug > Find my room, and look around slowly. Blue areas are not done yet. When it is sure, the controllers buzz and the box moves to the piano, usually within a few seconds; it gives up after 20.
+2. After a restart: Debug > Find my room, and look around slowly. When it is sure, the controllers buzz and the box moves to the piano, usually within a few seconds; it gives up after 60.
 
 If it fails, the box stays where it was. Look at more of the room, with the lights as they were when you saved it. The saved room is in `room/` (private, not in git), the one before it in `room/old/`. Each try keeps its log in `scans/<time>/live.log`.
 

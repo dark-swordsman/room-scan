@@ -11,6 +11,7 @@ if a[0] == 'logcat':
         if d > 0: sys.stdout.flush(); time.sleep(d)
         sys.stdout.write(l)
     sys.stdout.flush(); note('stop'); time.sleep(60)
+elif a[0] == 'reverse': note('reverse')
 elif a[0] == 'exec-out':
     b = open(D+'/stream.h264', 'rb').read(); n = int(info['duration']*45); T = time.time()+max(0, info['lead'])+.1
     for k in range(n):
