@@ -14,6 +14,13 @@ Line up two scans: `.venv/bin/python match.py scans/<saved>/room.ply scans/<new>
 
 Measure the lens again: `.venv/bin/python lens.py scans/<time> scans/<time>`. It writes `lens.json`, which `scan.py` uses.
 
+### Put the piano box back after a restart (piano7 or later)
+
+1. Once: Debug > Record the whole room (30 s, floor and walls), then Mark the piano, then Debug > Save as my room. Don't restart the app in between.
+2. After a restart: Debug > Find my room, and look around slowly for 5 seconds. About 10 seconds later the controllers buzz and the box moves to the piano.
+
+"not sure where this is": look at more of the room and try again. The box stays where it was. The saved room is in `room/` (private, not in git), the one before it in `room/old/`. By hand: `find.py save scans/<time> [box.txt]` and `find.py scans/<time>`.
+
 Redo a scan with other settings: `.venv/bin/python scan.py scans/<time> --scale 2 --out half`.
 
 The PC side is `recorder.py`, run by the user service `room-scan-recorder`:
