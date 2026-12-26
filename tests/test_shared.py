@@ -132,7 +132,10 @@ import os, sys, time, pathlib
 d = pathlib.Path(os.environ['FAKE']); a = sys.argv[1:]
 if a[0] == 'devices': print('List of devices attached\n1.2.3.4:5555 device product:x model:Quest_2 device:x')
 elif 'logcat' in a:
-    print('--- x', flush=True); n = 0
+    if '-d' in a:
+        if (d/'gone').exists(): sys.exit(1)
+        print(*[x for x in (d/'log').read_text().splitlines() if x[:18] >= a[a.index('-T')+1]], sep='\n'); sys.exit()
+    print('--- x', flush=True); n = len((d/'log').read_text().splitlines())-1        # -T 1
     while not (d/'gone').exists():
         l = (d/'log').read_text().splitlines()
         for x in l[n:]: print(x, flush=True)
@@ -149,7 +152,7 @@ class Recorder(unittest.TestCase):
         (w/'.venv/bin').mkdir(parents=True); (w/'.venv/bin/python').symlink_to(sys.executable); (w/'live.py').write_text('import sys, json\nfor l in sys.stdin:\n    if "stop" in l: break\nprint(json.dumps(dict(found=True, moved_m=1, looked_s=1, waited_s=1, transform=dict(turn=.5, shift=[1, 0, 2]))))\n')
         (d/'adb').write_text(FAKE_ADB); (d/'adb').chmod(0o755); (d/'pid').write_text('77'); (d/'log').write_text('an old line\n'); sock = str(d/'s'); env = dict(os.environ, PATH=f"{d}:{os.environ['PATH']}", FAKE=str(d), ROOM_REFERENCE_SOCKET=sock); env.pop('QUEST_SERIAL', None)
         def line(t, pid=77):
-            with open(d/'log', 'a') as f: f.write(f'12-25 06:46:20.675 {pid} 99 I WiVRn   : {t}\n')
+            with open(d/'log', 'a') as f: f.write(f'{time.strftime("%m-%d %H:%M:%S")}.{int(time.time()%1*1000):03d} {pid} 99 I WiVRn   : {t}\n')
         def wait(want, secs=15):
             e = time.monotonic()+secs
             while (p := ask(sock, op='get')['position'])['status'] != want: s.assertLess(time.monotonic(), e, f'still {p}'); time.sleep(.1)
@@ -171,6 +174,14 @@ class Recorder(unittest.TestCase):
         line('scanrec start 60 1000000 2000000 30 0.5 find'); line('scanrec stop'); p = wait('known'); s.assertFalse(pose.differs(p['spaces']['headset_stage'], pose_of(dict(turn=.5, shift=[1, 0, 2]))))
         (d/'pid').write_text('78'); s.assertIn('restarted', wait('stale')['reason']); line('scanrec start 60 1000000 2000000 30 0.5 find', 78); time.sleep(1.2); line('scanrec stop', 78); wait('known')
         line('scanheight 0.25', 78); line('scanspace changed', 78); s.assertIn('coordinates changed', wait('stale')['reason']); (d/'pid').write_text(''); time.sleep(5.5); s.assertEqual(wait('stale')['status'], 'stale'); s.assertNotIn('Traceback', (d/'out').read_text())
+    def test_two_starts_in_one_second(s):
+        d, w, sock, line, wait = s.start(); [line(f'scanrec {x}') for _ in range(3) for x in ('start 60 1000000 2000000 30 0.5 find', 'stop')]; wait('known'); time.sleep(1); t = (d/'out').read_text()
+        s.assertEqual((t.count('room found'), t.count('connected to'), len(list((w/'scans').glob('*')))), (3, 1, 3), t)
+    def test_changes_while_the_connection_is_lost(s):
+        """A change of the coordinates counts when the recorder is back; without one the place of the room is still good"""
+        d, w, sock, line, wait = s.start(); line('scanrec start 60 1000000 2000000 30 0.5 find'); line('scanrec stop'); wait('known')
+        def drop(*lines): (d/'gone').write_text(''); time.sleep(1.5); [line(x) for x in lines]; n = (d/'out').read_text().count('connected to'); (d/'gone').unlink(); e = time.monotonic()+15; [(s.assertLess(time.monotonic(), e), time.sleep(.1)) for _ in iter(lambda: (d/'out').read_text().count('connected to') > n, True)]; time.sleep(2)
+        drop('something', 'else'); wait('known'); drop('scanspace changed nopose 0 0 0 0 0 0 1', 'something'); s.assertIn('coordinates changed', wait('stale')['reason']); s.assertNotIn('Traceback', (d/'out').read_text())
     def test_boxes_of_the_app(s):
         """Boxes appear in the service and disappear again; a thing of another program stays; rectangles go to the app"""
         d, w, sock, line, wait = s.start(); mine = lambda: {t['id']: t for t in ask(sock, op='get')['things'] if t['id'] != 'piano-keys'}

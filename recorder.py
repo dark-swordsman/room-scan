@@ -36,6 +36,7 @@ def heartbeat():
 app = {}                                   # what the headset told us: boot id, height setting
 found = {}                                 # last found position of the room, and the app run it belongs to
 dropped = set()                            # recordings cancelled on the headset
+busy = set()                               # recordings that are not finished yet
 jumped = set()                             # recordings during which the headset moved its coordinates
 last = {}                                  # last finished recording and the app run it came from
 PY = HERE/'.venv/bin/python'
@@ -57,6 +58,7 @@ def live(d, p, pid, find):
         last.update(d=d, pid=pid, saved=False); tell(f"recorded {q['seconds']:.0f} s: {q['painted_m2']:.0f} square metres painted, {q['details']:,} details{', the video could not be saved' if q.get('no_video') else ''}")
         if '--no-open' not in sys.argv: sp.Popen(['systemd-run', '--user', '--quiet', '--collect', '/usr/lib/firefox/firefox', '--new-tab', f'file://{d}/room-3d.html'], env={k: v for k, v in os.environ.items() if k != 'ELECTRON_RUN_AS_NODE'})
     except Exception as e: tell(f'failed: {e}')
+    finally: busy.discard(d)
 def share_found():
     """Pass the position on to other programs. The room is the one saved right now"""
     try: share.found(found['tr'], run(found['pid']), json.loads((HERE/'room/things.json').read_text())['scan'])
@@ -153,15 +155,30 @@ def lines(lc):
 SILENT = 60                                # s without a line and without an answer: the connection is dead
 def minutes_left(): return shutil.disk_usage(HERE).free/(MB_PER_SECOND*60e6)
 MB_PER_SECOND = 5.5                        # of video, measured
+def new_folder():
+    name = time.strftime('%Y%m%d-%H%M%S')
+    for n in range(1, 100):                               # two in one second: the second one gets -2
+        d = HERE/'scans'/(name if n == 1 else f'{name}-{n}')
+        try: d.mkdir(parents=True); return d
+        except FileExistsError: pass
+def moved(why): found.clear(); last.clear(); share.moved(why)
+def catch_up():
+    """The headset may have moved its coordinates while we were not connected. If that can't be read any more, the found place is not to be trusted"""
+    if not app.get('stamp') or not (found or last or busy): return
+    try: r = adb('logcat', '-d', '-T', app['stamp'], '-s', 'WiVRn:I', timeout=8); ok = r.returncode == 0
+    except sp.TimeoutExpired: ok = False
+    if ok and 'scanspace changed' not in r.stdout: return
+    jumped.update(busy); moved("the headset's coordinates changed" if ok else 'the connection to the headset was lost for a while')
 def follow():
     """Read the app's log until the connection drops"""
     lc = sp.Popen(['adb', '-s', serial, 'logcat', '-T', '1', '-s', 'WiVRn:I'], stdout=sp.PIPE, text=True, errors='replace')
     cur = None; box = ''; first = True; missed = 0; quiet = 0; app['listening'] = False
-    def listening(): app['listening'] = True; beat()       # only now: the app may start to look for the saved room as soon as it hears of it
+    def listening(): catch_up(); app['listening'] = True; beat()       # only now: the app may start to look for the saved room as soon as it hears of it
     try:
         for l in lines(lc):
             if cur and len(app.get('pids', [])) == 2 and cur[3] not in app['pids']:       # the app was closed or crashed: keep what there is
                 put(cur, 'scanrec stop\n'); close(cur); cur = None; tell('the app was closed, finishing the scan')
+            if l and re.match(r'\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} ', l) and not first: app['stamp'] = l[:18]
             if l is None:
                 quiet += 1
                 if quiet == 5 and not app['listening']: first = False; listening()      # connected, and the app has not said anything yet
@@ -172,12 +189,12 @@ def follow():
             if 'scanbox ' in l: box = l
             if 'scanrec start ' in l:
                 if cur: close(cur)
-                missed = 0; app['pids'] = []; v = l.split('scanrec start ')[1].split(); find = v[5:6] == ['find']; d = HERE/'scans'/time.strftime('%Y%m%d-%H%M%S'); d.mkdir(parents=True)
+                missed = 0; app['pids'] = []; v = l.split('scanrec start ')[1].split(); find = v[5:6] == ['find']; d = new_folder(); busy.add(d)
                 args = ['find', d, serial, str(int(v[1])//1000000)] if find else ['scan', d, serial, v[3], v[4]]
                 p = sp.Popen([PY, HERE/'live.py', *args], stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(d/'error.log', 'w'), text=True); threading.Thread(target=live, args=(d, p, l.split()[2], find), daemon=True).start()
                 if box: (d/'box.txt').write_text(box)
                 cur = d, p, open(d/'poses.txt', 'w'), l.split()[2]; m = minutes_left(); tell('look around' if find else 'recording until you press A' if m > 30 else f'recording until you press A, but the disk is full in {m:.0f} minutes')
-            if 'scanspace changed' in l: cur and jumped.add(cur[0]); found.clear(); last.clear(); share.moved("the headset's coordinates changed")       # newer apps only
+            if 'scanspace changed' in l: cur and jumped.add(cur[0]); moved("the headset's coordinates changed")       # newer apps only
             if 'scanheight ' in l: app['height'] = float(l.split('scanheight ')[1].split()[0])      # newer apps only
             if 'scanpoint ' in l or 'scanadjust ' in l: threading.Thread(target=checks, args=(l,), daemon=True).start()
             if 'scanthings ' in l: threading.Thread(target=things, args=(l,), daemon=True).start()
