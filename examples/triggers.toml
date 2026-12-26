@@ -1,0 +1,56 @@
+# What trigger zones do. Copy to ~/.config/room-scan/triggers.toml and edit. Guide: docs/TRIGGERS.md
+# Check it any time with:  python3 -m shared.zones test
+# Changes are read by themselves. While there is a mistake in this file, nothing is done at all.
+
+enabled = false         # false: only write to the log what would be done. true: really do it
+
+# Where head and hands come from: "wayvr" (head only), "openxr" (head and hands, from the VR server itself),
+# or "auto": openxr if a trigger below uses a hand, otherwise wayvr
+tracking = "auto"
+
+# One [[trigger]] is one action. For two actions, write two.
+#   zone      id of a zone or a box:  python3 -m shared.client status
+#   when      "enter", "leave" or "stay"
+#   who       "head" (if left out), "left", "right" or "hand" (either)
+#   after     only for "stay": seconds inside
+#   cooldown  seconds before the same trigger can fire again. 5 if left out
+# and exactly one of: switch_set, start, stop, script, event
+
+# Sit down in the racing seat: show WayVR set 2. Stand up: back to set 1
+#[[trigger]]
+#zone = "seat"
+#when = "enter"
+#switch_set = 2
+#
+#[[trigger]]
+#zone = "seat"
+#when = "leave"
+#switch_set = 1
+
+# Ten seconds in the seat: start a program. Give it a name, so it can be stopped again.
+# Always a list, the program first. No shell: quotes, $ and * mean nothing special
+#[[trigger]]
+#zone = "seat"
+#when = "stay"
+#after = 10
+#start = ["kcalc"]
+#name = "calculator"
+#
+#[[trigger]]
+#zone = "seat"
+#when = "leave"
+#stop = "calculator"            # only what was started here
+
+# A hand in the piano box: run your own script. It gets ROOM_ZONE, ROOM_ZONE_NAME, ROOM_EVENT, ROOM_WHO and ROOM_TRIGGER
+#[[trigger]]
+#zone = "box-piano"
+#when = "enter"
+#who = "hand"
+#cooldown = 60
+#script = ["~/bin/piano-lights.sh", "on"]
+
+# Tell other programs that follow the room service (python3 -m shared.client events)
+#[[trigger]]
+#zone = "couch"
+#when = "enter"
+#event = "on-the-couch"

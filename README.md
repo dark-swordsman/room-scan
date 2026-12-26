@@ -71,6 +71,8 @@ Newer versions of the app can draw dots on real surfaces near you, boundaries th
 
 A small local service can share the room's position and named things (monitors, zones) with overlays and other programs: [docs/SHARED-ROOM.md](docs/SHARED-ROOM.md), format in [docs/ROOM-FORMAT.md](docs/ROOM-FORMAT.md). Optional and local only.
 
+On top of it: [trigger zones](docs/TRIGGERS.md) that switch overlay layouts or start programs when you walk into a part of the room, and a [motion recorder](docs/MOCAP.md) for head, hands, trackers and buttons with an import for Blender.
+
 ### Test without the headset
 
 `sim/make.py scans/<time> <folder>` turns a recording into a stand-in headset, and `sim/run.sh <folder> <seconds>` runs live finding on it. Project story and publishing checklist: `docs/DEVLOG.md`.

@@ -1,0 +1,12 @@
+[Unit]
+Description=Trigger zones of the shared room (room-scan)
+After=room-reference.service
+
+[Service]
+WorkingDirectory=%h/Projects/room-scan
+ExecStart=/usr/bin/python3 -m shared.zones
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

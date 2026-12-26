@@ -31,3 +31,10 @@ def piano(b):
     """The passthrough box of room-scan as a lying rectangle: front facing up, its top edge at the back"""
     q = pose.qmul(pose.turned(b['yaw'])['orientation'], [-math.sqrt(.5), 0, 0, math.sqrt(.5)]); back = pose.rotate(pose.turned(b['yaw'])['orientation'], [0, 0, -b['depth']/2])
     return check(dict(id='piano-keys', name='Piano keys', type='rect', pose=dict(position=[b['origin'][i]+back[i] for i in range(3)], orientation=q), size=[b['width'], b['depth']], source='room-scan'))
+def zone_around(points, extra=.2, height=2.5):
+    """A level zone around touched points, seen from above. The first two set its direction"""
+    if len(points) < 2: raise ValueError('at least two points')
+    a, b = points[:2]
+    if math.hypot(b[0]-a[0], b[2]-a[2]) < .05: raise ValueError('the first two points are too close together')
+    f = pose.turned(math.atan2(-(b[2]-a[2]), b[0]-a[0])); i = pose.inverse(f); q = [pose.apply(i, p) for p in points]; lo, hi = ([g(p[k] for p in q) for k in (0, 2)] for g in (min, max))
+    return dict(pose=dict(position=pose.apply(f, [(lo[0]+hi[0])/2, min(p[1] for p in points), (lo[1]+hi[1])/2]), orientation=f['orientation']), size=[hi[0]-lo[0]+2*extra, height, hi[1]-lo[1]+2*extra])

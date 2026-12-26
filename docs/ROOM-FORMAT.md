@@ -18,6 +18,8 @@ A Unix socket, `$XDG_RUNTIME_DIR/room-reference.sock` (or `$ROOM_REFERENCE_SOCKE
 |---|---|
 | `{"op": "get"}` | The current state |
 | `{"op": "subscribe"}` | The current state, then the full state again after every change |
+| `{"op": "subscribe", "events": true}` | The same, plus events of trigger zones: `{"event": "trigger", "name": "on-the-couch", "zone": "couch", "when": "enter", "who": "head", "time": ...}`. They have no `position` |
+| `{"op": "emit", "event": {"name": "...", ...}}` | Send such an event to those subscribers. The service does nothing else with it |
 | `{"op": "put", "thing": {...}}` | Add or replace a thing by its id. Add `"room": "<id>"` to be sure it is the room you mean |
 | `{"op": "remove", "id": "..."}` | Remove a thing |
 
@@ -67,7 +69,8 @@ A `zone` can also have:
 - `enter_after` (1 s): how long someone must be inside before it counts.
 - `margin` (0.15 m) and `leave_after` (0.5 s): how far outside, and for how long, before they have left.
 - `ignore_height` (true): only look at the floor plan.
-- `on_enter`, `on_leave`: free text or data. This project only logs them.
+
+What happens in a zone is not part of it: each program decides that for itself, here in [a file of its own](TRIGGERS.md).
 
 `source: "room-scan"` marks a thing the service made itself, such as `piano-keys` from the marked passthrough box. It can't be replaced.
 
