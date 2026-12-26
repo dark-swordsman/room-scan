@@ -42,7 +42,7 @@ def dark(im, k): return np.clip(np.rint(im*.3+np.random.default_rng(k).normal(0,
 def find(saved, *others):
     maps = {'now': now(saved), 'refined': refined(saved)[0]}; res = {}
     for q in others:
-        z = load(q); n = len(z['t']); full = collect(z, np.arange(n)).solve(); ref = {k: L.locate(A, full, LENS) for k, A in maps.items()}
+        z = load(q); n = len(z['t']); full = collect(z, np.arange(n)).solve(); ref = {k: locate(A, full) for k, A in maps.items()}
         if not all(r and L.trusted(r[2]) for r in ref.values()): print('  not found with the whole recording:', q); continue
         for s in np.unique(np.linspace(0, n-20, min(8, max(1, n//20))).astype(int)):
             m = cover(s)

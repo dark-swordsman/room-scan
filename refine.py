@@ -12,6 +12,10 @@ FREE = (.01, .006, .003)    # metres, turn about the vertical, tilt: how far a c
 def turns(w):
     a = cp.linalg.norm(w, axis=-1)[:, None, None]+1e-12; K = cp.zeros((len(w), 3, 3)); x, y, z = w.T/a[:, 0, 0]; K[:, 0, 1], K[:, 0, 2], K[:, 1, 0], K[:, 1, 2], K[:, 2, 0], K[:, 2, 1] = -z, y, z, -x, -y, x
     return cp.eye(3)+cp.sin(a)*K+(1-cp.cos(a))*(K@K)
+def looks(spots, D, to, idx):
+    """adds the descriptor of each sighting idx to row `to` of D, picture by picture: all of them at once would take gigabytes"""
+    o = np.argsort(idx); i, to = idx[o], to[o]; cut = np.searchsorted(i, spots.off)
+    for k, f in enumerate(spots.F): s = slice(cut[k], cut[k+1]); np.add.at(D, to[s], f[1][i[s]-spots.off[k]].astype('f4'))
 def same_again(X, D, first, last, gate=.12, ratio=.8, like=.80):
     """details that are the same spot, seen at different times: close together, look alike, never in the same picture"""
     n = len(X); X, D, first, last = cp.asarray(X, cp.float32), cp.asarray(D, cp.float32), cp.asarray(first), cp.asarray(last); best = cp.full(n, -1); val = cp.zeros(n, cp.float32)
@@ -78,7 +82,7 @@ class Solver:
     def map(s, min_seen=3):
         """the same form landmarks.Spots.solve gives"""
         spots = s.S.spots; pi, cam, uv = s.S.label, s.S.cam, s.S.uv; err = s.off().get(); keep = err < 6; seen = np.bincount(pi, keep, s.n); O, R = (x.get() for x in s.cams()); Oc, Rc = O[cam//2, cam % 2], R[cam//2, cam % 2]; X = s.X.get(); lo, hi = np.full((s.n, 3), 9e9), np.full((s.n, 3), -9e9); np.minimum.at(lo, pi[keep], Oc[keep]); np.maximum.at(hi, pi[keep], Oc[keep]); base = np.linalg.norm(hi-lo, axis=1); dist = np.linalg.norm(X-(lo+hi)/2, axis=1)
-        ok = (seen >= min_seen)&(base > .05)&(dist/np.maximum(base, 1e-6) < 40)&(dist < 8); mp = np.full(s.n, -1); mp[ok] = np.arange(ok.sum()); z = keep&ok[pi]; pj = mp[pi[z]]; D = np.zeros((ok.sum(), 128), 'f4'); np.add.at(D, pj, np.concatenate([f[1] for f in spots.F])[s.S.idx[z]]); D /= np.linalg.norm(D, axis=1, keepdims=True); f_, l_ = np.full(ok.sum(), 1 << 30), np.zeros(ok.sum(), int); np.minimum.at(f_, pj, cam[z]//2); np.maximum.at(l_, pj, cam[z]//2)
+        ok = (seen >= min_seen)&(base > .05)&(dist/np.maximum(base, 1e-6) < 40)&(dist < 8); mp = np.full(s.n, -1); mp[ok] = np.arange(ok.sum()); z = keep&ok[pi]; pj = mp[pi[z]]; D = np.zeros((ok.sum(), 128), 'f4'); looks(spots, D, pj, s.S.idx[z]); D /= np.linalg.norm(D, axis=1, keepdims=True); f_, l_ = np.full(ok.sum(), 1 << 30), np.zeros(ok.sum(), int); np.minimum.at(f_, pj, cam[z]//2); np.maximum.at(l_, pj, cam[z]//2)
         one = np.full(ok.sum(), -1); one[pj] = s.S.idx[z]
         return dict(X=X[ok], D=D, seen=seen[ok], pi=pj, uv=uv[z], O=Oc[z], R=Rc[z], e=cam[z] % 2, err=np.array(np.median(err[z])), first=f_, last=l_, one=one)
 def refine(spots, lens, note=lambda *a: None, loops=2, use=None, solve=True, **k):
