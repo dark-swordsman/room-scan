@@ -4,12 +4,14 @@ screen while it is shown, and hands it to live.py. Runs as the user service room
 --no-open: don't open the finished scan in Firefox."""
 import json, pathlib, os, re, signal, subprocess as sp, sys, threading, time
 HERE = pathlib.Path(__file__).resolve().parent; APP = 'org.meumeu.wivrn.pianobox'
-status = 'ready'; serial = None
+status = 'ready'; serial = None; QUEST = os.environ.get('QUEST_SERIAL')
 def log(*m): print(*m, flush=True)
 def adb(*a, **k): return sp.run(['adb', '-s', serial, *a], capture_output=True, text=True, **k)
 def find():
-    out = sp.run(['adb', 'devices'], capture_output=True, text=True, timeout=20).stdout
-    return next((l.split()[0] for l in out.splitlines() if l.startswith('192.0.2.10:') and l.endswith('device')), None)
+    """adb serial of the Quest: QUEST_SERIAL if set, otherwise the first Quest in the list, by address if there is one"""
+    out = [l.split() for l in sp.run(['adb', 'devices', '-l'], capture_output=True, text=True, timeout=20).stdout.splitlines()[1:]]
+    ok = [l[0] for l in out if l[1:2] == ['device'] and (l[0] == QUEST if QUEST else any(x.startswith('model:Quest') for x in l))]
+    return min(ok, key=lambda x: not re.fullmatch(r'[\d.]+:\d+', x), default=None)
 def tell(text):
     """Show a status in the headset. The app reads this property; the time in it shows we are alive."""
     global status

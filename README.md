@@ -1,6 +1,21 @@
 # room-scan
 
-Makes a 3D point cloud of a room from the Quest 2's passthrough view, using a screen recording plus the head tracking from our "WiVRn Piano" app (piano4 or later). Experimental, written by an AI assistant (Claude). Scans show your home: `scans/` is not in git.
+Makes a 3D point cloud of a room from the Quest 2's passthrough view, and finds that room again after the headset's coordinates have jumped. It uses a screen recording over adb plus the head tracking from [WiVRn Piano](https://github.com/dark-swordsman/WiVRn), our unofficial version of the WiVRn headset app.
+
+**Experimental.** Written with an AI assistant (Claude), tested on one Quest 2 and one Linux PC with an NVIDIA card. Not part of WiVRn: please don't report problems with it there.
+
+**Private by default.** Scans and videos show your home. `scans/` and `room/` stay on your PC and are ignored by git. Nothing is uploaded.
+
+## Setup
+
+Needs Linux, an NVIDIA card, `adb` connected to the headset (wireless debugging), `ffmpeg`, and WiVRn Piano on the headset.
+
+    git clone https://github.com/dark-swordsman/room-scan ~/Projects/room-scan && cd ~/Projects/room-scan
+    python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+    cp systemd/room-scan-recorder.service ~/.config/systemd/user/   # change the path in it if you cloned elsewhere
+    systemctl --user daemon-reload && systemctl --user enable --now room-scan-recorder
+
+The Quest is picked from `adb devices` by its model. With more than one, set `QUEST_SERIAL`. `lens.json` holds the lens shape measured on one Quest 2; another headset may need its own (`lens.py`).
 
 ## Use
 
@@ -18,7 +33,7 @@ The PC side is `recorder.py` (starts `live.py` for each recording), run by the u
 
 ### Put the piano box back after a restart (piano8 or later)
 
-1. Once: Debug > Record the whole room (30 s, floor and walls), then Mark the piano, then Debug > Save as my room. Don't restart the app in between. Saving takes about half a minute.
+1. Once: Debug > Record the whole room (floor and walls), then Mark the piano, then Debug > Save as my room. Don't restart the app in between. Saving takes about half a minute.
 2. After a restart: Debug > Find my room, and look around slowly. When it is sure, the controllers buzz and the box moves to the piano, usually within a few seconds; it gives up after 60.
 
 If it fails, the box stays where it was. Look at more of the room, with the lights as they were when you saved it. The saved room is in `room/` (private, not in git), the one before it in `room/old/`. Each try keeps its log in `scans/<time>/live.log`.
@@ -35,15 +50,6 @@ If it fails, the box stays where it was. Look at more of the room, with the ligh
 `sim/make.py scans/<time> <folder>` turns a recording into a stand-in headset, and `sim/run.sh <folder> <seconds>` runs live finding on it. Project story and publishing checklist: `docs/DEVLOG.md`.
 
 Redo a scan with other settings: `.venv/bin/python scan.py scans/<time> --scale 2 --out half`.
-
-The PC side is `recorder.py`, run by the user service `room-scan-recorder`:
-- Log: `journalctl --user -u room-scan-recorder -f`
-- Off: `systemctl --user disable --now room-scan-recorder` (on: `enable --now`)
-- It only records after the button is pressed. It talks to the headset over wireless adb.
-
-`record.py` is the older way, started from the PC. It needs piano3.
-
-Setup: `python3 -m venv .venv && .venv/bin/pip install numpy scipy opencv-python-headless 'cupy-cuda13x[ctk]'`. Needs an NVIDIA card, adb and ffmpeg.
 
 ## How it works
 

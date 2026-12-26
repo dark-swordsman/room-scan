@@ -47,12 +47,9 @@ Raw material for a write-up or video. Numbers come from the test notes; "simulat
 - Chart: error against resolution and frame rate (table in the test notes).
 - Chart: waiting time per version: 11 s, then under 1 s.
 
-## Before publishing
+## Rules for publishing
 
-- License (dark, 2026-12-25): everything we write that is separate from WiVRn is MIT. The fork stays GPL 3 or later. Never copy WiVRn code into this project.
-
-- Code: no names, addresses or keys. The home network address `192.0.2.10` is written into `recorder.py`, `record.py` and `install-piano.sh`; make it a setting.
-- `git log` shows the author name and mail address of every commit. Decide which identity to publish under before the first push; changing it later means rewriting history.
-- The fork's history contains test steps. For release, squash into a few clean commits per feature on a fresh branch. Never push `ks.keystore` or `gradle.properties`.
-- Every picture or scan shows the home: choose and check each one by hand.
+- Everything here that is separate from WiVRn is MIT. The headset app stays GPL 3 or later. Never copy WiVRn code into this project.
+- No names, addresses or keys in code, notes or commit messages. Check every push.
+- Every picture or scan shows a home: choose and check each one by hand.
 - Say plainly that it was written with an AI assistant and is not part of WiVRn.

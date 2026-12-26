@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a recording from record.py into a 3D point cloud, on the GPU.
+"""Turn a recording into a 3D point cloud, on the GPU.
 Usage: scan.py scans/<time> [--fps 10] [--scale 4] [--views 3] [--voxel 0.005]"""
 import argparse, base64, json, pathlib, re, struct, subprocess as sp, time
 from concurrent.futures import ThreadPoolExecutor
