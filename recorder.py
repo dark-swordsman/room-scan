@@ -2,7 +2,7 @@
 """PC side of the Record button in WiVRn Piano (Debug page). Waits for the button, records the headset's
 screen while it is shown, and hands it to live.py. Runs as the user service room-scan-recorder.
 --no-open: don't open the finished scan in Firefox."""
-import json, pathlib, os, re, shlex, signal, subprocess as sp, sys, threading, time
+import json, pathlib, os, queue, re, shlex, shutil, signal, subprocess as sp, sys, threading, time
 import boxes, share
 HERE = pathlib.Path(__file__).resolve().parent; APP = 'org.meumeu.wivrn.pianobox'
 status = 'ready'; serial = None; QUEST = os.environ.get('QUEST_SERIAL')
@@ -21,7 +21,7 @@ def beat():
     text = re.sub(r"[^\w .,:%-]", '', status)[:75]
     try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; setprop debug.roomscan.state "$(date +%s) {saved_room() or "-"} {found.get("pid") or "-"}"; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
     except (sp.TimeoutExpired, TypeError): return
-    if out: app['boot'] = out[0][5:13]; share.headset(run(out[1]) if len(out) > 1 else None, app.get('height'))
+    if out: app['boot'] = out[0][5:13]; app['answer'] = time.monotonic(); app['pids'] = (app.get('pids', [])+[out[1] if len(out) > 1 else None])[-2:]; share.headset(run(out[1]) if len(out) > 1 else None, app.get('height'))
 def saved_room():
     """Name of the saved room, None if there is none"""
     try: r = json.loads((HERE/'room/things.json').read_text())['scan']
@@ -42,16 +42,19 @@ PY = HERE/'.venv/bin/python'
 def live(d, p, pid, find):
     """Wait for live.py. It sends paint and the found box to the app itself"""
     try:
-        out = p.stdout.read(); p.wait(timeout=60); (d/'result.log').write_text(out)
+        out = p.stdout.read(); p.wait(timeout=60)
+        try: (d/'result.log').write_text(out)
+        except OSError as e: log('result not written:', e)
         if d in dropped: return
         if not out.strip(): return tell('failed: see error.log')
         q = json.loads(out.strip().splitlines()[-1]); log(q)
+        if q.get('error'): return tell('failed: '+q['error'])
         if d in jumped: return tell('failed: the headset moved its coordinates. Please do that again')
         if find:
             if not q['found']: return tell('failed: could not find the room. Is it saved, and are the lights on?')
             found.update(tr=q['transform'], pid=pid, scan=d.name); share_found(); return tell(f"room found: box moved {q['moved_m']*100:.0f} cm, looked {q['looked_s']:.1f} s, waited {q['waited_s']:.1f} s")
         if not q['ok']: return tell(f"failed: only {q['used']} usable pictures")
-        last.update(d=d, pid=pid, saved=False); tell(f"recorded {q['seconds']:.0f} s: {q['painted_m2']:.0f} square metres painted, {q['details']:,} details")
+        last.update(d=d, pid=pid, saved=False); tell(f"recorded {q['seconds']:.0f} s: {q['painted_m2']:.0f} square metres painted, {q['details']:,} details{', the video could not be saved' if q.get('no_video') else ''}")
         if '--no-open' not in sys.argv: sp.Popen(['systemd-run', '--user', '--quiet', '--collect', '/usr/lib/firefox/firefox', '--new-tab', f'file://{d}/room-3d.html'], env={k: v for k, v in os.environ.items() if k != 'ELECTRON_RUN_AS_NODE'})
     except Exception as e: tell(f'failed: {e}')
 def share_found():
@@ -112,7 +115,7 @@ def save_room(line, box):
     if not last or not (last['d']/'room.ply').exists(): return tell('failed: record the room first')
     if last['pid'] != line.split()[2]: return tell('failed: the app restarted since the last recording. Record again')
     tell('saving the room, about half a minute'); (last['d']/'box-at-save.txt').write_text(box)
-    p = sp.run(['nice', PY, HERE/'find.py', 'save', last['d'], last['d']/'box-at-save.txt'], capture_output=True, text=True, timeout=300)
+    p = sp.run(['nice', PY, HERE/'find.py', 'save', last['d'], last['d']/'box-at-save.txt'], capture_output=True, text=True, timeout=900)
     last['saved'] = p.returncode == 0
     if last['saved']: found.update(tr=dict(turn=0, shift=[0, 0, 0]), pid=last['pid'], scan=last['d'].name); share_found()      # the saved room is in today's coordinates
     n = re.search(r'scanroom save (\d+)', line)          # piano12 or later wants to know, for its other boxes
@@ -120,25 +123,47 @@ def save_room(line, box):
     tell('room saved' if p.returncode == 0 else 'failed: could not save the room'); log(p.stderr)
 
 def close(cur):
-    cur[2].close()
-    try: cur[1].stdin.close()
-    except OSError: pass
+    for f in (cur[2], cur[1].stdin):
+        try: f.close()
+        except OSError: pass
+def put(cur, l):
+    """a line for live.py, and for the recording's folder"""
+    try: cur[2].write(l)
+    except (OSError, ValueError): pass                    # disk full: the running scan does not need the file
+    try: cur[1].stdin.write(l); cur[1].stdin.flush()
+    except (OSError, ValueError): pass
+def lines(lc):
+    """The app's log lines, and None each second without one. Ends with the connection, also when it dies without a word"""
+    q = queue.Queue(); end = object(); threading.Thread(target=lambda: ([q.put(l) for l in lc.stdout], q.put(end)), daemon=True).start(); app['answer'] = last = time.monotonic()
+    while True:
+        try: l = q.get(timeout=1)
+        except queue.Empty: l = None
+        if l is end: return
+        if l is not None: last = time.monotonic()
+        elif time.monotonic()-max(last, app['answer']) > SILENT: return log('no answer from the headset any more')
+        yield l
+SILENT = 60                                # s without a line and without an answer: the connection is dead
+def minutes_left(): return shutil.disk_usage(HERE).free/(MB_PER_SECOND*60e6)
+MB_PER_SECOND = 5.5                        # of video, measured
 def follow():
     """Read the app's log until the connection drops"""
     lc = sp.Popen(['adb', '-s', serial, 'logcat', '-T', '1', '-s', 'WiVRn:I'], stdout=sp.PIPE, text=True, errors='replace')
-    cur = None; box = ''; first = True
+    cur = None; box = ''; first = True; missed = 0
     try:
-        for l in lc.stdout:
+        for l in lines(lc):
+            if cur and len(app.get('pids', [])) == 2 and cur[3] not in app['pids']:       # the app was closed or crashed: keep what there is
+                put(cur, 'scanrec stop\n'); close(cur); cur = None; tell('the app was closed, finishing the scan')
+            if l is None: continue
             if first and 'scanrec' in l: first = False; continue      # the last line from before we connected
             first = first and l.startswith('---')
             if 'scanbox ' in l: box = l
             if 'scanrec start ' in l:
                 if cur: close(cur)
-                v = l.split('scanrec start ')[1].split(); find = v[5:6] == ['find']; d = HERE/'scans'/time.strftime('%Y%m%d-%H%M%S'); d.mkdir(parents=True)
+                missed = 0; app['pids'] = []; v = l.split('scanrec start ')[1].split(); find = v[5:6] == ['find']; d = HERE/'scans'/time.strftime('%Y%m%d-%H%M%S'); d.mkdir(parents=True)
                 args = ['find', d, serial, str(int(v[1])//1000000)] if find else ['scan', d, serial, v[3], v[4]]
                 p = sp.Popen([PY, HERE/'live.py', *args], stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(d/'error.log', 'w'), text=True); threading.Thread(target=live, args=(d, p, l.split()[2], find), daemon=True).start()
                 if box: (d/'box.txt').write_text(box)
-                cur = d, p, open(d/'poses.txt', 'w'); tell('look around' if find else 'recording until you press A')
+                cur = d, p, open(d/'poses.txt', 'w'), l.split()[2]; m = minutes_left(); tell('look around' if find else 'recording until you press A' if m > 30 else f'recording until you press A, but the disk is full in {m:.0f} minutes')
             if 'scanspace changed' in l: cur and jumped.add(cur[0]); found.clear(); last.clear(); share.moved("the headset's coordinates changed")       # newer apps only
             if 'scanheight ' in l: app['height'] = float(l.split('scanheight ')[1].split()[0])      # newer apps only
             if 'scanpoint ' in l or 'scanadjust ' in l: threading.Thread(target=checks, args=(l,), daemon=True).start()
@@ -147,16 +172,15 @@ def follow():
             if 'scanshift ' in l: threading.Thread(target=shifted, args=(l,), daemon=True).start()
             if 'scanroom save' in l: threading.Thread(target=save_room, args=(l, box), daemon=True).start()
             if cur:
-                d, p, f = cur
-                if 'scanpose ' in l or 'scanrec ' in l or 'scanfov ' in l:
-                    f.write(l)
-                    try: p.stdin.write(l); p.stdin.flush()
-                    except (BrokenPipeError, ValueError): pass
+                d, p = cur[:2]
+                if 'scanpose ' in l or 'scanrec ' in l or 'scanfov ' in l: put(cur, l)
                 if 'scanrec stop' in l: close(cur); cur = None; status != 'look around' and tell('finishing the scan')
                 if 'scanrec cancel' in l:
                     dropped.add(d); close(cur); cur = None; p.wait(timeout=30); time.sleep(.5)
                     for x in ('poses.txt', 'box.txt', 'error.log', 'live.log', 'ffmpeg.log', 'result.log', 'video.h264'): (d/x).unlink(missing_ok=True)
                     d.rmdir(); tell('cancelled, nothing kept')
+            elif 'scanpose ' in l:                          # it runs without us
+                missed += 1; missed == 60 and tell('failed: the recorder on the PC was restarted. Stop, and record again')
     finally:
         lc.kill()
         if cur: close(cur); tell('failed: lost the headset while recording')

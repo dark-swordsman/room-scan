@@ -183,4 +183,16 @@ class Recorder(unittest.TestCase):
         tell(dict(b, name='Shelf'), room='roomB'); time.sleep(.6); s.assertNotIn('box-shelf', mine()); tell(dict(b, name='Shelf')); until(lambda: set(mine()) == {'box-shelf', 'box-door'})
         line('scanthings {"broken'); line('scanthings get 1234567890'); until(lambda: 'roomscan.things' in (d/'said').read_text()); said = (d/'said').read_text()
         s.assertIn("setprop debug.roomscan.thing.0 '1234567890 0.000 0.000 -2.980 0.000 0.800 0.040 2.000 Bobs door reboot'", said); s.assertIn("debug.roomscan.things '1234567890 1'", said); s.assertNotIn('Traceback', (d/'out').read_text())
+    def test_a_recording_ends_with_the_app_or_the_user(s):
+        """Silence does not end a recording, a closed app does, and what was recorded is kept"""
+        d, w, sock, line, wait = s.start(); out = lambda: (d/'out').read_text()
+        (w/'live.py').write_text('import sys, json\nn = 0\nfor l in sys.stdin:\n    n += "scanpose" in l\n    if "stop" in l: break\nprint(json.dumps(dict(ok=True, seconds=n, painted_m2=1, details=2, used=n)))\n')
+        def until(text, secs=20):
+            e = time.monotonic()+secs
+            while text not in out(): s.assertLess(time.monotonic(), e, out()); time.sleep(.1)
+        line('scanrec start 1800 1000000 2000000 10 8 scan'); [line('scanpose 1') for _ in range(3)]; until('recording until'); time.sleep(12); s.assertNotIn('finishing', out()); line('scanpose 1'); time.sleep(.5); (d/'pid').write_text(''); until('the app was closed'); until('recorded 4 s')
+        s.assertEqual(len((next((w/'scans').glob('*'))/'poses.txt').read_text().splitlines()), 6)
+        (d/'pid').write_text('78'); time.sleep(1.1); line('scanrec start 1800 1000000 2000000 10 8 scan', 78); line('scanpose 1', 78); time.sleep(1); (d/'gone').write_text(''); until('lost the headset'); until('recorded 1 s'); s.assertNotIn('Traceback', out())
+    def test_recorder_started_during_a_recording(s):
+        d, w, sock, line, wait = s.start(); [line('scanpose 1') for _ in range(70)]; time.sleep(1); s.assertIn('was restarted. Stop, and record again', (d/'out').read_text())
 if __name__ == '__main__': unittest.main()

@@ -21,8 +21,16 @@ The Quest is picked from `adb devices` by its model. With more than one, set `QU
 
 1. Lights on. In WiVRn Piano (piano11 or later): both thumbsticks > Debug. "PC recorder" should say "ready".
 2. Press Record. After a 3 second countdown the room fills the view. Surfaces turn blue as they are measured, brighter where more pictures agree. Move slowly, sideways as well as turning.
-3. **It only stops when you press A.** B cancels and deletes the recording.
+3. **It stops when you press A**, or by itself after 30 minutes (piano12; an hour before that), with a message one minute earlier. Both keep the recording. B cancels and deletes it.
 4. The scan opens in Firefox a few seconds later. Everything is in `scans/<time>/`: `room-3d.html`, `room.ply` (Blender, MeshLab), `spots.npz` (details for Find my room), `live.log`, the video and the head positions. In the 3D page, "Whole scan" zooms out to show everything, and the "Cut near" and "Cut far" sliders hide what is in front of or behind the part you want to see.
+
+If something else goes wrong while recording:
+- App closed, or connection lost for more than a minute: what was recorded until then is finished and kept.
+- Screen recording stops: it is started again, and the recording goes on.
+- Disk full: the scan is finished without the video. 30 minutes of video need about 10 GB; the status in the headset says so when there is less.
+- Recorder restarted: that recording is lost, and the headset says so.
+
+Long recordings: from about 5 minutes on, only pictures from new places are kept for the details, and the pictures that others replace best are dropped, so memory stays limited. Nothing stops earlier because of that.
 
 Plain walls without any pattern may stay unpainted: there is nothing on them to measure.
 
@@ -42,7 +50,7 @@ If it fails, the box stays where it was. Look at more of the room, with the ligh
 
 - **Show the saved room** (piano11 or later): after Find my room, Debug > Show draws the saved room over the real one. Blue-green dots are details, orange dots are surfaces. Hold A and move the right controller to shift it; it follows at a quarter of the speed and turns around the controller. B saves and closes. The box moves along, and check points use the corrected place until the app restarts. The saved room itself does not change.
 - **Several boxes** (piano12 or later): Find my room moves all of them. With the [room service](docs/SHARED-ROOM.md) running, other programs can see the boxes, and "Boxes from the PC" adds rectangles that were named there, such as monitors.
-- **On its own** (piano12 or later): with a saved room and the recorder running, the app looks for the room once when the first stream starts, and suggests it when the headset moved its coordinates. Piano box > Find my room automatically turns that off.
+- **On its own** (piano12 or later): with a saved room and the recorder running, the app looks for the room once when the first stream starts, and suggests it when the headset moved its coordinates. Boxes > Find my room automatically turns that off.
 - **Check points:** Debug > Touch points. Touch the same corners with the front tip of the right controller after each Find my room. The first touch of each point is the reference; later ones show how far off they are. The right stick chooses the number. From piano12 on the saved points are drawn in the room with their numbers, and a touch more than 30 cm from the saved place has to be confirmed.
 - **Fine-tune the box:** hold A and move the right controller; the box follows at a quarter of the speed. B saves. This changes the box now, not the saved room.
 - `./.venv/bin/python points.py` lists every touch and adjustment, and shows whether the errors look like a shift, a turn or a wrong size.

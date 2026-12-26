@@ -45,7 +45,7 @@ class Spots:
         g = keep > 0; seen = np.bincount(pi, keep, n); lo, hi = np.full((n, 3), 9e9), np.full((n, 3), -9e9); np.minimum.at(lo, pi[g], Oc[g]); np.maximum.at(hi, pi[g], Oc[g]); base = np.linalg.norm(hi-lo, axis=1); dist = np.linalg.norm(X-(lo+hi)/2, axis=1)
         ok = (seen >= min_seen)&(base > .05)&(dist/np.maximum(base, 1e-6) < 40)&(dist < 8)
         if ok.sum() < 6: return None
-        mp = np.full(n, -1); mp[ok] = np.arange(ok.sum()); z = g&ok[pi]; pi = mp[pi[z]]; D = np.zeros((ok.sum(), 128), 'f4'); np.add.at(D, pi, np.concatenate([f[1] for f in s.F])[idx[z]]); D /= np.linalg.norm(D, axis=1, keepdims=True)
+        mp = np.full(n, -1); mp[ok] = np.arange(ok.sum()); z = g&ok[pi]; pi = mp[pi[z]]; D = np.zeros((ok.sum(), 128), 'f4'); row = idx[z]; off = np.array(s.off); at = np.searchsorted(row, off); [np.add.at(D, pi[a:b], f[1][row[a:b]-o]) for f, o, a, b in zip(s.F, off, at, at[1:]) if b > a]; D /= np.linalg.norm(D, axis=1, keepdims=True)
         return dict(X=X[ok], D=D, seen=seen[ok], pi=pi, uv=uv[z], O=Oc[z], R=Rc[z], e=e[z], err=np.array(np.median(err[z])))
 def build(im, O, R, lens):
     s = Spots(lens); found = list(POOL.map(detect, im.reshape(-1, h, w)))
