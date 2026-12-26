@@ -2,8 +2,8 @@
 """PC side of the Record button in WiVRn Piano (Debug page). Waits for the button, records the headset's
 screen while it is shown, and hands it to live.py. Runs as the user service room-scan-recorder.
 --no-open: don't open the finished scan in Firefox."""
-import json, pathlib, os, re, signal, subprocess as sp, sys, threading, time
-import share
+import json, pathlib, os, re, shlex, signal, subprocess as sp, sys, threading, time
+import boxes, share
 HERE = pathlib.Path(__file__).resolve().parent; APP = 'org.meumeu.wivrn.pianobox'
 status = 'ready'; serial = None; QUEST = os.environ.get('QUEST_SERIAL')
 def log(*m): print(*m, flush=True)
@@ -71,6 +71,19 @@ def checks(l):
     v = json.loads(r.stdout); n = l.split('scanpoint ')[1].split()[0] if 'scanpoint ' in l else None
     tell(f'adjusted by {v:.0f} mm' if n is None else f'point {n}: saved' if v is None else f'point {n}: {v:.0f} mm from the first time')
 
+def things(l):
+    """The app tells its boxes, or asks for the rectangles other programs named"""
+    try:
+        if 'scanthings get ' in l: return give_rects(int(l.split('scanthings get ')[1].split()[0]))
+        q = json.loads(l.split('scanthings ', 1)[1])
+        if q['room'] == saved_room(): share.boxes(q['room'], boxes.to_things(q['boxes']))
+    except (ValueError, KeyError, TypeError, IndexError) as e: log('boxes not shared:', e)
+def give_rects(number):
+    try: r = boxes.from_rects(share.ask(op='get', timeout=3)['things'])[:8]
+    except (OSError, ValueError) as e: log('no rectangles:', e); r = None
+    say = [f"setprop debug.roomscan.thing.{i} {shlex.quote(' '.join([str(number), *(f'{round(x, 3)+0.:.3f}' for x in v), name]))}" for i, (name, v) in enumerate(r or [])]
+    adb('shell', '; '.join([*say, f"setprop debug.roomscan.things '{number} {-1 if r is None else len(r)}'"]), timeout=8)
+
 viewer = None
 def view(l):
     """Show the saved room (scanview) or the check points (scanpoints): a program runs until the app closes the view"""
@@ -129,6 +142,7 @@ def follow():
             if 'scanspace changed' in l: cur and jumped.add(cur[0]); found.clear(); last.clear(); share.moved("the headset's coordinates changed")       # newer apps only
             if 'scanheight ' in l: app['height'] = float(l.split('scanheight ')[1].split()[0])      # newer apps only
             if 'scanpoint ' in l or 'scanadjust ' in l: threading.Thread(target=checks, args=(l,), daemon=True).start()
+            if 'scanthings ' in l: threading.Thread(target=things, args=(l,), daemon=True).start()
             if 'scanview ' in l or 'scanpoints ' in l: threading.Thread(target=view, args=(l,), daemon=True).start()
             if 'scanshift ' in l: threading.Thread(target=shifted, args=(l,), daemon=True).start()
             if 'scanroom save' in l: threading.Thread(target=save_room, args=(l, box), daemon=True).start()

@@ -44,6 +44,8 @@ Touch corners with the check point tool in the headset (Debug > Touch points), a
 
 They belong to the saved room. Saving a new room starts with an empty list; the old one stays in `room/shared/`.
 
+The boxes of the headset app (piano12 or later) appear by themselves after Find my room, as `box-<name>` with `source: "wivrn-piano"`: those of the layout in use, replaced when they change. `shown` says if the box is switched on, `surface` holds the marked area without the extra space. The other way, Boxes > Boxes from the PC in the headset adds each `rect` as a box, once.
+
 ## WayVR windows on real things
 
 WayVR 26.8 has no command to place a window, and reads its saved layout only when it starts. Three ways:

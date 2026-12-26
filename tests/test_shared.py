@@ -145,7 +145,7 @@ elif 'shell' in a:
 class Recorder(unittest.TestCase):
     """recorder.py with a pretend headset, speaking piano11's log lines"""
     def start(s):
-        d = pathlib.Path(tempfile.mkdtemp()); s.addCleanup(shutil.rmtree, d); w = d/'app'; w.mkdir(); [shutil.copy(TOP/f, w) for f in ('recorder.py', 'share.py')]; shutil.copytree(TOP/'shared', w/'shared'); make_room(w/'room')
+        d = pathlib.Path(tempfile.mkdtemp()); s.addCleanup(shutil.rmtree, d); w = d/'app'; w.mkdir(); [shutil.copy(TOP/f, w) for f in ('recorder.py', 'share.py', 'boxes.py')]; shutil.copytree(TOP/'shared', w/'shared'); make_room(w/'room')
         (w/'.venv/bin').mkdir(parents=True); (w/'.venv/bin/python').symlink_to(sys.executable); (w/'live.py').write_text('import sys, json\nfor l in sys.stdin:\n    if "stop" in l: break\nprint(json.dumps(dict(found=True, moved_m=1, looked_s=1, waited_s=1, transform=dict(turn=.5, shift=[1, 0, 2]))))\n')
         (d/'adb').write_text(FAKE_ADB); (d/'adb').chmod(0o755); (d/'pid').write_text('77'); (d/'log').write_text('an old line\n'); sock = str(d/'s'); env = dict(os.environ, PATH=f"{d}:{os.environ['PATH']}", FAKE=str(d), ROOM_REFERENCE_SOCKET=sock); env.pop('QUEST_SERIAL', None)
         def line(t, pid=77):
@@ -170,4 +170,17 @@ class Recorder(unittest.TestCase):
         line('scanrec start 60 1000000 2000000 30 0.5 find'); line('scanrec stop'); p = wait('known'); s.assertFalse(pose.differs(p['spaces']['headset_stage'], pose_of(dict(turn=.5, shift=[1, 0, 2]))))
         (d/'pid').write_text('78'); s.assertIn('restarted', wait('stale')['reason']); line('scanrec start 60 1000000 2000000 30 0.5 find', 78); time.sleep(1.2); line('scanrec stop', 78); wait('known')
         line('scanheight 0.25', 78); line('scanspace changed', 78); s.assertIn('coordinates changed', wait('stale')['reason']); (d/'pid').write_text(''); time.sleep(5.5); s.assertEqual(wait('stale')['status'], 'stale'); s.assertNotIn('Traceback', (d/'out').read_text())
+    def test_boxes_of_the_app(s):
+        """Boxes appear in the service and disappear again; a thing of another program stays; rectangles go to the app"""
+        d, w, sock, line, wait = s.start(); mine = lambda: {t['id']: t for t in ask(sock, op='get')['things'] if t['id'] != 'piano-keys'}
+        def until(f):
+            e = time.monotonic()+8
+            while not f(): s.assertLess(time.monotonic(), e, mine()); time.sleep(.1)
+        b = dict(name='Desk', enabled=True, one_sided=False, piano=False, x=1, y=.7, z=-2, yaw=math.pi/2, width=1, depth=.5, above=.3, below=.1, front=.1, sides=0); tell = lambda *b, room='roomA': line('scanthings '+json.dumps(dict(room=room, boxes=b)))
+        ask(sock, op='put', thing=dict(id='box-door', name="Bob's door; reboot", type='rect', pose=dict(position=[0, 1, -3]), size=[.8, 2]))
+        tell(b, dict(b, name='Door')); until(lambda: 'box-desk' in mine()); t = mine()['box-desk']; time.sleep(.3)
+        [s.assertAlmostEqual(x, y) for x, y in zip(t['pose']['position']+t['size'], [.8, .8, -2, 1, .4, .6])]; s.assertEqual(mine()['box-door']['type'], 'rect')      # its back is towards -x
+        tell(dict(b, name='Shelf'), room='roomB'); time.sleep(.6); s.assertNotIn('box-shelf', mine()); tell(dict(b, name='Shelf')); until(lambda: set(mine()) == {'box-shelf', 'box-door'})
+        line('scanthings {"broken'); line('scanthings get 1234567890'); until(lambda: 'roomscan.things' in (d/'said').read_text()); said = (d/'said').read_text()
+        s.assertIn("setprop debug.roomscan.thing.0 '1234567890 0.000 0.000 -2.980 0.000 0.800 0.040 2.000 Bobs door reboot'", said); s.assertIn("debug.roomscan.things '1234567890 1'", said); s.assertNotIn('Traceback', (d/'out').read_text())
 if __name__ == '__main__': unittest.main()
