@@ -2,7 +2,7 @@
 """Works on the headset's screen while it arrives. Started by recorder.py; the app's log lines come in on stdin.
 live.py find <folder> <adb serial> <ident>               find the saved room, stop when the match is sure
 live.py scan <folder> <adb serial> <pictures/s> <size>   record a room until the app says stop, painting what is measured"""
-import errno, json, os, pathlib, queue, socket, subprocess as sp, sys, threading, time
+import errno, json, os, pathlib, queue, socket, subprocess as sp, sys, threading, time, traceback
 T0 = time.time(); import numpy as np
 from core import W, H, FLIP, project, ray
 import find, landmarks, output
@@ -248,3 +248,4 @@ if __name__ == '__main__':
     except OSError as e:
         if e.errno != errno.ENOSPC: raise
         say(ok=False, found=False, used=0, error='the disk is full'); os._exit(1)
+    except Exception: traceback.print_exc(); sys.stderr.flush(); os._exit(1)       # not just raise: threads that still wait would keep us here for ever

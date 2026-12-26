@@ -208,6 +208,10 @@ class Recorder(unittest.TestCase):
         line('scanrec start 1800 1000000 2000000 10 8 scan'); [line('scanpose 1') for _ in range(3)]; until('recording until'); time.sleep(12); s.assertNotIn('finishing', out()); line('scanpose 1'); time.sleep(.5); (d/'pid').write_text(''); until('the app was closed'); until('recorded 4 s')
         s.assertEqual(len((next((w/'scans').glob('*'))/'poses.txt').read_text().splitlines()), 6)
         (d/'pid').write_text('78'); time.sleep(1.1); line('scanrec start 1800 1000000 2000000 10 8 scan', 78); line('scanpose 1', 78); time.sleep(1); (d/'gone').write_text(''); until('lost the headset'); until('recorded 1 s'); s.assertNotIn('Traceback', out())
+    def test_scanner_without_graphics_memory(s):
+        """The headset hears the reason at once, and pressing A later doesn't replace it"""
+        d, w, sock, line, wait = s.start(); (w/'live.py').write_text('import sys\nprint("cupy.cuda.memory.OutOfMemoryError: Out of memory allocating 15 bytes", file=sys.stderr); sys.exit(1)\n'); line('scanrec start 1800 1000000 2000000 10 8 scan'); line('scanpose 1'); time.sleep(2); line('scanrec stop'); time.sleep(1)
+        t = (d/'out').read_text(); s.assertIn('graphics memory is full', t.splitlines()[-1], t)
     def test_recorder_started_during_a_recording(s):
         d, w, sock, line, wait = s.start(); [line('scanpose 1') for _ in range(70)]; time.sleep(1); s.assertIn('was restarted. Stop, and record again', (d/'out').read_text())
 if __name__ == '__main__': unittest.main()

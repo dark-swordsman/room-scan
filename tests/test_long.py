@@ -21,6 +21,10 @@ class Long(unittest.TestCase):
         d = pathlib.Path(tempfile.mkdtemp()); x = s.stream([['echo', 'one'], ['echo', 'two']], d); t = threading.Thread(target=x.pump); t.start(); time.sleep(2.6); s.assertTrue(t.is_alive()); x.ended.set(); x.close(); t.join(5); s.assertFalse(t.is_alive()); s.assertEqual((d/'video.h264').read_text(), 'one\ntwo\n')
         for q in (x.rec.stdout, x.dec.stdout): q.close()
         x.rec.wait(); x.dec.wait()
+    def test_an_error_ends_the_scanner(s):
+        """it once waited for its other threads for ever, for example without graphics memory"""
+        c = "import sys, runpy, threading, find, landmarks, tempfile\nd = tempfile.mkdtemp()\ndef bad(*a, **k): threading.Thread(target=threading.Event().wait).start(); raise MemoryError('pretend')\nlandmarks.Spots = bad\nimport subprocess as sp; sp.Popen = bad\nsys.argv = ['live.py', 'scan', d, 'x', '10', '8']; runpy.run_path('live.py', run_name='__main__')"
+        r = sp.run([sys.executable, '-c', c], cwd=pathlib.Path(live.__file__).parent, capture_output=True, text=True, timeout=30); s.assertEqual(r.returncode, 1); s.assertIn('pretend', r.stderr)
     def test_full_disk(s):
         """the video stops, the recording doesn't"""
         d = pathlib.Path(tempfile.mkdtemp()); (d/'video.h264').symlink_to('/dev/full'); x = s.stream([['sh', '-c', 'head -c 300000 /dev/zero; sleep 1; echo end']], d); got = []; r = threading.Thread(target=lambda: got.append(x.dec.stdout.read())); r.start(); t = threading.Thread(target=x.pump); t.start(); time.sleep(1.5); x.ended.set(); t.join(5); s.assertFalse(t.is_alive()); r.join(5); s.assertEqual(len(got[0]), 300004); s.assertEqual(x.no_video, 'No space left on device'); x.close(); x.dec.stdout.close(); x.rec.stdout.close(); x.rec.wait(); x.dec.wait()

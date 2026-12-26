@@ -27,6 +27,7 @@ The Quest is picked from `adb devices` by its model. With more than one, set `QU
 If something else goes wrong while recording:
 - App closed, or connection lost for more than a minute: what was recorded until then is finished and kept.
 - Screen recording stops: it is started again, and the recording goes on.
+- Graphics memory full: the scan ends at once and the headset says so. Close a game and record again.
 - Disk full: the scan is finished without the video. 30 minutes of video need about 10 GB; the status in the headset says so when there is less.
 - Recorder restarted: that recording is lost, and the headset says so.
 

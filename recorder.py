@@ -40,6 +40,9 @@ busy = set()                               # recordings that are not finished ye
 jumped = set()                             # recordings during which the headset moved its coordinates
 last = {}                                  # last finished recording and the app run it came from
 PY = HERE/'.venv/bin/python'
+def no_memory(d):
+    """Did the scanner or the video decoder run out of graphics memory?"""
+    return any(re.search('out.?of.?memory', f.read_text(errors='replace'), re.I) for f in (d/'error.log', d/'ffmpeg.log') if f.exists())
 def live(d, p, pid, find):
     """Wait for live.py. It sends paint and the found box to the app itself"""
     try:
@@ -47,8 +50,9 @@ def live(d, p, pid, find):
         try: (d/'result.log').write_text(out)
         except OSError as e: log('result not written:', e)
         if d in dropped: return
-        if not out.strip(): return tell('failed: see error.log')
-        q = json.loads(out.strip().splitlines()[-1]); log(q)
+        q = json.loads(out.strip().splitlines()[-1]) if out.strip() else {}; log(q)
+        if not (q.get('ok') or q.get('found')) and no_memory(d): return tell('failed: the graphics memory is full. Close a game and record again')
+        if not q: return tell('failed: see error.log')
         if q.get('error'): return tell('failed: '+q['error'])
         if d in jumped: return tell('failed: the headset moved its coordinates. Please do that again')
         if find:
@@ -210,7 +214,7 @@ def follow():
             if cur:
                 d, p = cur[:2]
                 if 'scanpose ' in l or 'scanrec ' in l or 'scanfov ' in l: put(cur, l)
-                if 'scanrec stop' in l: close(cur); cur = None; status != 'look around' and tell('finishing the scan')
+                if 'scanrec stop' in l: close(cur); cur = None; status != 'look around' and p.poll() is None and tell('finishing the scan')
                 if 'scanrec cancel' in l:
                     dropped.add(d); close(cur); cur = None; p.wait(timeout=30); time.sleep(.5)
                     for x in ('poses.txt', 'box.txt', 'error.log', 'live.log', 'ffmpeg.log', 'result.log', 'video.h264'): (d/x).unlink(missing_ok=True)
