@@ -2,7 +2,7 @@
 """Holds where the room is right now and the named things in it, for any program on this PC of the same user.
 Usage: python3 -m shared.server [--room FOLDER] [--socket FILE] [--openxr LIBMONADO] [--height-offset METRES]
 Format and messages: docs/ROOM-FORMAT.md. Standard library only."""
-import argparse, json, os, pathlib, signal, socket, stat, subprocess, sys, threading, time
+import argparse, json, os, pathlib, re, signal, socket, stat, subprocess, sys, threading, time
 from . import pose, things
 HERE = pathlib.Path(__file__).resolve().parent.parent
 FORMAT, VERSION = 'room-reference', 1
@@ -114,6 +114,12 @@ class Server:
             m = s.room.changed(time.monotonic())
             if m:
                 for c in list(s.subs): s.send(c, dict(event='state', **m))
+    def emit(s, e):
+        """Pass an event of a trigger zone on to subscribers that asked for events. The service itself never acts on one"""
+        if not isinstance(e, dict): raise ValueError('event must be an object')
+        if not re.fullmatch(r'[\w.-]{1,64}', str(e.get('name') or '')): raise ValueError('an event needs a name of letters, digits . _ -')
+        m = dict(event='trigger', time=time.time(), **{k: str(e[k])[:200] for k in ('name', 'zone', 'when', 'who') if e.get(k) is not None})
+        for c in [c for c, events in s.subs.items() if events]: s.send(c, m)
     def send(s, c, m):
         """One line. A reader that doesn't keep up is dropped, so it can't hold up the others"""
         try: c.sendall((json.dumps(m)+'\n').encode(), socket.MSG_DONTWAIT); return True
@@ -129,8 +135,8 @@ class Server:
                         try:
                             m = json.loads(l)
                             if not isinstance(m, dict): raise ValueError('send one object per line')
-                            now = time.monotonic(); s.room.handle(m, now); s.publish()
-                            if m.get('op') == 'subscribe': s.subs[c] = 1
+                            now = time.monotonic(); s.emit(m.get('event')) if m.get('op') == 'emit' else s.room.handle(m, now); s.publish()
+                            if m.get('op') == 'subscribe': s.subs[c] = m.get('events') is True
                             r = dict(ok=True, **(dict(event='state', **s.room.state(now)) if m.get('op') in ('get', 'subscribe') else {}))
                         except (ValueError, KeyError, TypeError) as e: r = dict(ok=False, error=f'{e.args[0]} is missing' if isinstance(e, KeyError) else str(e))
                         if not s.send(c, r): break
