@@ -137,6 +137,8 @@ def do_find(folder, serial, ident, note, say):
     s.report(used, lag)
     if result and box:
         el, R, shift, here, q = result; turn = np.arctan2(R[0, 2], R[0, 0]); yaw = float((box['yaw']-turn+np.pi) % (2*np.pi)-np.pi)
+        place = R.T@(-np.asarray(shift))                     # of the room in the headset's coordinates, for the boxes that are not saved here
+        sh.stdin.write(f"setprop debug.roomscan.place '{ident} {things['scan']} {' '.join(f'{x:.5f}' for x in (-turn, *place))}'\n")
         sh.stdin.write(f"setprop debug.roomscan.box '{ident} {' '.join(f'{x:.4f}' for x in (*here, yaw, box['width'], box['depth']))}'\n"); sh.stdin.flush()
         say(found=True, moved_m=float(np.linalg.norm(here-at)), turn_deg=float(np.degrees(turn)), match=q, looked_s=el, waited_s=time.time()-s.begin_wall-el, box=[*map(float, here), yaw], transform=dict(turn=float(turn), shift=shift.tolist()))
     else: say(found=False, pictures=s.seen, unreadable=s.unread, used=used, last=answers[-1][4] if answers else None)

@@ -102,6 +102,8 @@ def save_room(line, box):
     p = sp.run(['nice', PY, HERE/'find.py', 'save', last['d'], last['d']/'box-at-save.txt'], capture_output=True, text=True, timeout=300)
     last['saved'] = p.returncode == 0
     if last['saved']: found.update(tr=dict(turn=0, shift=[0, 0, 0]), pid=last['pid'], scan=last['d'].name); share_found()      # the saved room is in today's coordinates
+    n = re.search(r'scanroom save (\d+)', line)          # piano12 or later wants to know, for its other boxes
+    if last['saved'] and n: adb('shell', f"setprop debug.roomscan.place '{n[1]} {last['d'].name} 0 0 0 0'", timeout=8)
     tell('room saved' if p.returncode == 0 else 'failed: could not save the room'); log(p.stderr)
 
 def close(cur):
