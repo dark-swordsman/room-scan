@@ -37,7 +37,7 @@ Plain walls without any pattern may stay unpainted: there is nothing on them to 
 The PC side is `recorder.py` (starts `live.py` for each recording), run by the user service `room-scan-recorder`:
 - Log: `journalctl --user -u room-scan-recorder -f`
 - Off: `systemctl --user disable --now room-scan-recorder` (on: `enable --now`)
-- It only records after the button is pressed. It talks to the headset over wireless adb, and the paint uses port 47600 on this PC only.
+- It only records after the button is pressed. It talks to the headset over wireless adb, and the paint uses port 47600 (room warnings: 47601) on this PC only.
 
 ### Put the piano box back after a restart (piano8 or later)
 
@@ -54,6 +54,18 @@ If it fails, the box stays where it was. Look at more of the room, with the ligh
 - **Check points:** Debug > Touch points. Touch the same corners with the front tip of the right controller after each Find my room. The first touch of each point is the reference; later ones show how far off they are. The right stick chooses the number. From piano12 on the saved points are drawn in the room with their numbers, and a touch more than 30 cm from the saved place has to be confirmed.
 - **Fine-tune the box:** hold A and move the right controller; the box follows at a quarter of the speed. B saves. This changes the box now, not the saved room.
 - `./.venv/bin/python points.py` lists every touch and adjustment, and shows whether the errors look like a shift, a turn or a wrong size.
+
+### Room warnings during a game
+
+**A help for moving around, not a safety system.** Keep the headset's own boundary on. The warnings only know the room as it was recorded: record and save it again after moving furniture. People and pets are not in it.
+
+Newer versions of the app can draw dots on real surfaces near you, boundaries that you placed, and a faint outline of the floor plan (menu > Room). When the app asks for it, the recorder starts `guard.py`, which works out the floor plan of the saved room, sends it once and stops. The first time after saving a room takes up to half a minute; the result is kept in `room/guard.bin` (private, like the rest of `room/`). It uses port 47601 on this PC only.
+
+- `./.venv/bin/python guard.py picture plan.png` draws what it found: dots, outline, and suggested walls (orange) and furniture (green). The picture shows your home.
+- Suggestions do nothing until you add them in the headset. Furniture comes out up to a few centimetres too large, and only simple shapes are suggested.
+- Off: turn everything off on the Room page; then the app never asks for it.
+- No dots or outline: `journalctl --user -u room-scan-recorder | grep 'floor plan'` says "sent", or why not.
+- Test: `./.venv/bin/python -m unittest tests.test_guard`
 
 ### Let other programs use the room
 

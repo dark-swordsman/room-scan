@@ -111,6 +111,14 @@ def shifted(l):
     if r.returncode: log(r.stderr); return tell('failed: could not store that')
     found.update(tr=json.loads(r.stdout), pid=l.split()[2], scan=f['scan']); share_found(); tell('room moved, the box moved with it')
 
+guard = None
+def send_plan():
+    """The app asks for the floor plan (dots, outline, suggestions) for its warnings: guard.py sends it once and stops"""
+    global guard
+    if guard and guard.poll() is None: guard.kill(); guard.wait()          # its port must be free
+    if not saved_room(): return log('no floor plan: no room is saved')
+    guard = g = sp.Popen(['nice', PY, HERE/'guard.py', 'serve', serial], stdout=sp.DEVNULL, stderr=sp.PIPE, text=True); e = g.stderr.read(); log('floor plan:', 'sent' if g.wait() == 0 else 'stopped' if g.returncode < 0 else 'failed: '+e[-500:])
+
 def save_room(line, box):
     if not last or not (last['d']/'room.ply').exists(): return tell('failed: record the room first')
     if last['pid'] != line.split()[2]: return tell('failed: the app restarted since the last recording. Record again')
@@ -169,6 +177,7 @@ def follow():
             if 'scanpoint ' in l or 'scanadjust ' in l: threading.Thread(target=checks, args=(l,), daemon=True).start()
             if 'scanthings ' in l: threading.Thread(target=things, args=(l,), daemon=True).start()
             if 'scanview ' in l or 'scanpoints ' in l: threading.Thread(target=view, args=(l,), daemon=True).start()
+            if 'scanguard start' in l: threading.Thread(target=send_plan, daemon=True).start()       # newer apps only
             if 'scanshift ' in l: threading.Thread(target=shifted, args=(l,), daemon=True).start()
             if 'scanroom save' in l: threading.Thread(target=save_room, args=(l, box), daemon=True).start()
             if cur:
