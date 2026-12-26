@@ -3,6 +3,7 @@
 screen while it is shown, and hands it to live.py. Runs as the user service room-scan-recorder.
 --no-open: don't open the finished scan in Firefox."""
 import json, pathlib, os, re, signal, subprocess as sp, sys, threading, time
+import share
 HERE = pathlib.Path(__file__).resolve().parent; APP = 'org.meumeu.wivrn.pianobox'
 status = 'ready'; serial = None; QUEST = os.environ.get('QUEST_SERIAL')
 def log(*m): print(*m, flush=True)
@@ -18,13 +19,16 @@ def tell(text):
     status = text; log('status:', text); beat()
 def beat():
     text = re.sub(r"[^\w .,:%-]", '', status)[:75]
-    try: adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"', timeout=8)
-    except (sp.TimeoutExpired, TypeError): pass
+    try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
+    except (sp.TimeoutExpired, TypeError): return
+    if out: app['boot'] = out[0][5:13]; share.headset(run(out[1]) if len(out) > 1 else None, app.get('height'))
+def run(pid): return f"{app.get('boot', '')}:{pid}"      # one run of the app: its coordinates hold until it closes
 def heartbeat():
     while True:
         if serial: beat()
         time.sleep(5)
 
+app = {}                                   # what the headset told us: boot id, height setting
 found = {}                                 # last found position of the room, and the app run it belongs to
 dropped = set()                            # recordings cancelled on the headset
 last = {}                                  # last finished recording and the app run it came from
@@ -38,11 +42,15 @@ def live(d, p, pid, find):
         q = json.loads(out.strip().splitlines()[-1]); log(q)
         if find:
             if not q['found']: return tell('failed: could not find the room. Is it saved, and are the lights on?')
-            found.update(tr=q['transform'], pid=pid, scan=d.name); return tell(f"room found: box moved {q['moved_m']*100:.0f} cm, looked {q['looked_s']:.1f} s, waited {q['waited_s']:.1f} s")
+            found.update(tr=q['transform'], pid=pid, scan=d.name); share_found(); return tell(f"room found: box moved {q['moved_m']*100:.0f} cm, looked {q['looked_s']:.1f} s, waited {q['waited_s']:.1f} s")
         if not q['ok']: return tell(f"failed: only {q['used']} usable pictures")
         last.update(d=d, pid=pid, saved=False); tell(f"recorded {q['seconds']:.0f} s: {q['painted_m2']:.0f} square metres painted, {q['details']:,} details")
         if '--no-open' not in sys.argv: sp.Popen(['systemd-run', '--user', '--quiet', '--collect', '/usr/lib/firefox/firefox', '--new-tab', f'file://{d}/room-3d.html'], env={k: v for k, v in os.environ.items() if k != 'ELECTRON_RUN_AS_NODE'})
     except Exception as e: tell(f'failed: {e}')
+def share_found():
+    """Pass the position on to other programs. The room is the one saved right now"""
+    try: share.found(found['tr'], run(found['pid']), json.loads((HERE/'room/things.json').read_text())['scan'])
+    except (OSError, ValueError, KeyError) as e: log('not shared:', e)
 def in_room(l):
     """Position of the room for a touch or an adjustment, if it was found in this run of the app"""
     if found.get('pid') == l.split()[2]: return dict(found)
@@ -72,7 +80,7 @@ def shifted(l):
     if not f: return
     r = sp.run([PY, '-c', "import sys, json, points; tr, y, d = json.loads(sys.argv[1]); points.add(shift=d, turn=y, scan=sys.argv[2]); print(json.dumps(points.moved(tr, y, d)))", json.dumps([f['tr'], v[0], v[1:]]), f['scan']], cwd=HERE, capture_output=True, text=True, timeout=20)
     if r.returncode: log(r.stderr); return tell('failed: could not store that')
-    found.update(tr=json.loads(r.stdout), pid=l.split()[2], scan=f['scan']); tell('room moved, the box moved with it')
+    found.update(tr=json.loads(r.stdout), pid=l.split()[2], scan=f['scan']); share_found(); tell('room moved, the box moved with it')
 
 def save_room(line, box):
     if not last or not (last['d']/'room.ply').exists(): return tell('failed: record the room first')
@@ -80,7 +88,7 @@ def save_room(line, box):
     tell('saving the room, about half a minute'); (last['d']/'box-at-save.txt').write_text(box)
     p = sp.run(['nice', PY, HERE/'find.py', 'save', last['d'], last['d']/'box-at-save.txt'], capture_output=True, text=True, timeout=300)
     last['saved'] = p.returncode == 0
-    if last['saved']: found.update(tr=dict(turn=0, shift=[0, 0, 0]), pid=last['pid'], scan=last['d'].name)      # the saved room is in today's coordinates
+    if last['saved']: found.update(tr=dict(turn=0, shift=[0, 0, 0]), pid=last['pid'], scan=last['d'].name); share_found()      # the saved room is in today's coordinates
     tell('room saved' if p.returncode == 0 else 'failed: could not save the room'); log(p.stderr)
 
 def close(cur):
@@ -103,6 +111,8 @@ def follow():
                 p = sp.Popen([PY, HERE/'live.py', *args], stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(d/'error.log', 'w'), text=True); threading.Thread(target=live, args=(d, p, l.split()[2], find), daemon=True).start()
                 if box: (d/'box.txt').write_text(box)
                 cur = d, p, open(d/'poses.txt', 'w'); tell('look around' if find else 'recording until you press A')
+            if 'scanspace changed' in l: found.clear(); last.clear(); share.moved("the headset's coordinates changed")       # newer apps only
+            if 'scanheight ' in l: app['height'] = float(l.split('scanheight ')[1].split()[0])      # newer apps only
             if 'scanpoint ' in l or 'scanadjust ' in l: threading.Thread(target=checks, args=(l,), daemon=True).start()
             if 'scanview ' in l: threading.Thread(target=view, args=(l,), daemon=True).start()
             if 'scanshift ' in l: threading.Thread(target=shifted, args=(l,), daemon=True).start()

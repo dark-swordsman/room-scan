@@ -1,0 +1,11 @@
+[Unit]
+Description=Shared room position for other programs (room-scan)
+
+[Service]
+WorkingDirectory=%h/Projects/room-scan
+ExecStart=/usr/bin/python3 -m shared.server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
