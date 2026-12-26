@@ -142,13 +142,18 @@ def put(cur, l):
     except (OSError, ValueError): pass                    # disk full: the running scan does not need the file
     try: cur[1].stdin.write(l); cur[1].stdin.flush()
     except (OSError, ValueError): pass
+ending = False
+def stop(*_):
+    """Only notes it. An exception from here could hit a queue in the middle of its locking, get lost there, and the recorder would run on"""
+    global ending
+    ending = True
 def lines(lc):
     """The app's log lines, and None each second without one. Ends with the connection, also when it dies without a word"""
     q = queue.Queue(); end = object(); threading.Thread(target=lambda: ([q.put(l) for l in lc.stdout], q.put(end)), daemon=True).start(); app['answer'] = last = time.monotonic()
     while True:
         try: l = q.get(timeout=1)
         except queue.Empty: l = None
-        if l is end: return
+        if l is end or ending: return
         if l is not None: last = time.monotonic()
         elif time.monotonic()-max(last, app['answer']) > SILENT: return log('no answer from the headset any more')
         yield l
@@ -217,11 +222,11 @@ def follow():
         if cur: close(cur); tell('failed: lost the headset while recording')
 
 if __name__ == '__main__':
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGTERM, stop)
     threading.Thread(target=heartbeat, daemon=True).start()
-    while True:
+    while not ending:
         try:
             serial = find()
             if serial: log('connected to', serial); beat(); follow()
         except Exception as e: log('error:', e)
-        time.sleep(5)
+        for _ in range(20): ending or time.sleep(.25)

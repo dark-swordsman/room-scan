@@ -157,8 +157,8 @@ class Recorder(unittest.TestCase):
             e = time.monotonic()+secs
             while (p := ask(sock, op='get')['position'])['status'] != want: s.assertLess(time.monotonic(), e, f'still {p}'); time.sleep(.1)
             return p
-        ps = [sp.Popen([sys.executable, '-m', 'shared.server', '--room', w/'room', '--socket', sock], cwd=TOP, stdout=sp.DEVNULL)]; s.addCleanup(lambda: [(p.terminate(), p.wait()) for p in ps]); time.sleep(.5)
-        ps.append(sp.Popen([sys.executable, 'recorder.py', '--no-open'], cwd=w, env=env, stdout=open(d/'out', 'w'), stderr=sp.STDOUT)); time.sleep(1); wait('unknown'); return d, w, sock, line, wait
+        ps = [sp.Popen([sys.executable, '-m', 'shared.server', '--room', w/'room', '--socket', sock], cwd=TOP, stdout=sp.DEVNULL)]; s.addCleanup(lambda: [(p.terminate(), p.wait(timeout=20)) for p in ps[::-1]]); time.sleep(.5)
+        ps.append(sp.Popen([sys.executable, 'recorder.py', '--no-open'], cwd=w, env=env, stdout=open(d/'out', 'w'), stderr=sp.STDOUT)); s.recorder = ps[1]; e = time.monotonic()+30; [(s.assertLess(time.monotonic(), e, 'the recorder does not start'), time.sleep(.05)) for _ in iter(lambda: (d/'said').exists() and ' roomA -' in (d/'said').read_text(), True)]; wait('unknown'); return d, w, sock, line, wait      # it says so once it listens
     def test_state_for_the_app(s):
         """The app only searches on its own when this says that a room is saved and not found yet"""
         d, w, sock, line, wait = s.start()
@@ -174,6 +174,9 @@ class Recorder(unittest.TestCase):
         line('scanrec start 60 1000000 2000000 30 0.5 find'); line('scanrec stop'); p = wait('known'); s.assertFalse(pose.differs(p['spaces']['headset_stage'], pose_of(dict(turn=.5, shift=[1, 0, 2]))))
         (d/'pid').write_text('78'); s.assertIn('restarted', wait('stale')['reason']); line('scanrec start 60 1000000 2000000 30 0.5 find', 78); time.sleep(1.2); line('scanrec stop', 78); wait('known')
         line('scanheight 0.25', 78); line('scanspace changed', 78); s.assertIn('coordinates changed', wait('stale')['reason']); (d/'pid').write_text(''); time.sleep(5.5); s.assertEqual(wait('stale')['status'], 'stale'); s.assertNotIn('Traceback', (d/'out').read_text())
+    def test_stops_when_asked(s):
+        """also while it is busy with lines, which once swallowed the signal"""
+        for _ in range(3): d, w, sock, line, wait = s.start(); [line('scanpose 1') for _ in range(300)]; time.sleep(random.random()/5); s.recorder.terminate(); s.assertEqual(s.recorder.wait(timeout=10), 0); s.assertNotIn('error', (d/'out').read_text())
     def test_two_starts_in_one_second(s):
         d, w, sock, line, wait = s.start(); [line(f'scanrec {x}') for _ in range(3) for x in ('start 60 1000000 2000000 30 0.5 find', 'stop')]; wait('known'); time.sleep(1); t = (d/'out').read_text()
         s.assertEqual((t.count('room found'), t.count('connected to'), len(list((w/'scans').glob('*')))), (3, 1, 3), t)
