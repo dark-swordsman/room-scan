@@ -1,7 +1,7 @@
 """Sharper surfaces after a recording: every measured point votes for how far the space around it is from the surface (TSDF), and the
 surface is where the votes change sign. Averages across the many pictures instead of keeping a thick cloud."""
 import numpy as np, cupy as cp, cupyx
-def fuse(chunks, voxel=.02, reach=.06, least=3., far=6.):
+def fuse(chunks, voxel=.02, reach=.10, least=3., far=6.):
     """chunks: function giving (points, eye position per point, brightness) pieces, called twice. Returns points and brightness"""
     lo, hi = [], []
     for P, *_ in chunks(): lo.append(np.percentile(P, .05, axis=0)); hi.append(np.percentile(P, 99.95, axis=0))
