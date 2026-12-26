@@ -49,6 +49,12 @@ If it fails, the box stays where it was. Look at more of the room, with the ligh
 
 A small local service can share the room's position and named things (monitors, zones) with overlays and other programs: [docs/SHARED-ROOM.md](docs/SHARED-ROOM.md), format in [docs/ROOM-FORMAT.md](docs/ROOM-FORMAT.md). Optional and local only.
 
+### Make a finished recording more accurate
+
+    .venv/bin/python after.py scans/<time>
+
+It took 4 minutes for a 3 minute recording and 6 for a 4 minute one on a busy PC, with up to 4 GB of memory and 3 GB of graphics memory. It writes `scans/<time>/refined/` (`room.ply`, `room-3d.html`, `spots.npz`, `after.json`) and leaves the scan and the saved room alone. Details end up in more consistent places and surfaces get thinner. `--mirrors` also tries to leave out what was seen in mirrors (experimental). Undo: delete the `refined` folder. What it gained, and what did not work: `docs/DEVLOG.md`. Compare two recordings of the same room yourself with `tests/judge.py`.
+
 ### Test without the headset
 
 `sim/make.py scans/<time> <folder>` turns a recording into a stand-in headset, and `sim/run.sh <folder> <seconds>` runs live finding on it. Project story and publishing checklist: `docs/DEVLOG.md`.

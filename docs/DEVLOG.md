@@ -26,6 +26,47 @@ Raw material for a write-up or video. Numbers come from the test notes; "simulat
 17. **Paint, seen for real.** dark: "the paint landed perfectly. It looked beautiful." Mirrors were recorded too: a mirror looks like a real room behind the glass, so expect false points there.
 18. **Show the saved room.** Dots over the real room, movable by hand. Simulated only so far.
 
+## Making it more accurate (2026-12-26)
+
+Measured on stored recordings only, comparing recordings with each other. **Nobody has measured the real room yet, so none of this says how far off a scan is in reality.** Repeat with `tests/judge.py`. Settings were chosen on 052813, 052937, 044621 and the two halves of 063058; the numbers below are from other recordings, except that 063058 itself is one side of the big pair.
+
+**Kept: corrected head positions and details (`refine.py`).** Bundle adjustment with the headset's tracking as a stiff guide, plus recognising details that were seen again later. Same detail in two separate scans, median distance:
+
+| Pair | Details in both | Before | After |
+|---|---|---|---|
+| 063058 / 064619 (both whole space) | 3845, 5023 | 43.7 mm | 30.8 mm |
+| 045535 / 050724 | 874, 1083 | 30.3 mm | 25.4 mm |
+| 050724 / 061221 | 117, 155 | 27.7 mm | 23.8 mm |
+| 054215 / 054303 | 13, 24 | 44.8 mm | 59.0 mm (too few to say) |
+
+Find my room, 36 glances of 2 seconds from 10 recordings, compared with the place found from the whole recording (each map against its own):
+
+| Saved room | Glances | Recognised | Middle error | 90% within |
+|---|---|---|---|---|
+| 064619 | plain | 100% -> 100% | 9.9 -> 6.1 mm | 40.5 -> 12.4 mm |
+| 064619 | dark (30% brightness, extra noise) | 89% -> 94% | 9.3 -> 6.5 mm | 35.3 -> 11.6 mm |
+| 064619 | 35% of the picture covered | 86% -> 86% | 10.2 -> 6.9 mm | 42.8 -> 10.2 mm |
+| 064619 | furniture moved | 81% -> 81% | 10.2 -> 6.7 mm | 37.8 -> 12.7 mm |
+| 063058 | plain | 97% -> 97% | 5.1 -> 4.7 mm | 9.4 -> 8.0 mm |
+| 063058 | dark | 97% -> 97% | 5.7 -> 4.7 mm | 10.9 -> 10.3 mm |
+| 063058 | 35% covered | 89% -> 94% | 6.0 -> 5.1 mm | 10.3 -> 10.4 mm |
+| 063058 | furniture moved | 78% -> 78% | 5.6 -> 4.6 mm | 12.1 -> 9.5 mm |
+
+So a big gain on one saved room and a small one on the other. "Furniture moved" pushes everything on 40% of the floor squares 20 to 60 cm; with it, one glance out of 36 on 063058 was sure and more than 10 cm wrong, before and after. Darkness, covering and moving are all made by the computer, not filmed.
+
+Speed: played back as a live headset, Find my room needed 1.9 s of looking and 0.8 s of waiting with the old map, 1.7 and 0.7 s with the new one (2 recordings, twice each). Recording and painting run the same code as before.
+
+**Kept: fused surfaces (`surfaces.py`, TSDF).** How far a scan's points are from the other scan's surface: 21.9 to 16.1 mm on the big pair, but no better on the two small pairs (21.6 to 21.5, 17.5 to 18.3). Flat parts got thinner on all three (30.5 to 24.5, 30.4 to 27.2, 30.3 to 26.7 mm). It keeps about 30% fewer 5 cm squares on the big pair, and 79% instead of 87% of points have a partner in the other scan: part of that is fuzz, part may be real thin things.
+
+**Optional: mirrors (`mirrors.py`, `after.py --mirrors`).** A reflection is a flipped copy, and flipping a SIFT descriptor is only a reordering of its 128 numbers. So look for details that match the flipped version of others, all symmetrical about one upright plane. It found the one mirror that was filmed face on, about two thirds of its glass, 22,000 points behind it. No doorway or window was removed in the six other recordings tried. But it passed the limit exactly (8 pairs, 4 by chance), and it is one mirror in one home, so it stays off by default.
+
+**Dropped:**
+- Letting the correction bend freely: single pictures fitted better, but the two halves of one recording agreed *worse* (30 to 36.5 mm). Matching pixels better is not the same as being right.
+- Pulling points onto big flat walls: 15.7 to 15.4 mm on the big pair, for the price of flattening pictures and switches.
+- Corrected head positions for the surfaces alone: 16.1 to 15.7 mm, within the noise. They come for free, so they stay in.
+- Twice as fine pictures for the surfaces: about 9% better on one tuning pair, for four times the pixels. Not tried further.
+- Judging mirrors by counting look-alikes behind a plane: checked cloth and string lights score as high as a mirror.
+
 ## Things that surprised us
 
 - The screen recording runs at 45 frames a second, but the cameras only give 30: every third frame is a repeat, moved to fit the head. Found by comparing camera grain.
