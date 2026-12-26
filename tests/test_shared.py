@@ -162,7 +162,8 @@ class Recorder(unittest.TestCase):
         def told(want, secs=8):
             e = time.monotonic()+secs
             while (got := (re.findall(r'debug.roomscan.state "[^"]*\) ([^"]*)"', (d/'said').read_text()) or [''])[-1]) != want: s.assertLess(time.monotonic(), e, got); time.sleep(.1)
-        told('roomA -'); line('scanrec start 20 1000000 2000000 10 8 find'); line('scanrec stop'); told('roomA 77'); line('scanspace changed nopose 0 0 0 0 0 0 1'); told('roomA -')
+        told('roomA -'); s.assertIn(') - -"', (d/'said').read_text().split('roomA')[0], 'told before anybody was listening')
+        line('scanrec start 20 1000000 2000000 10 8 find'); line('scanrec stop'); told('roomA 77'); line('scanspace changed nopose 0 0 0 0 0 0 1'); told('roomA -')
         line('scanrec start 20 1000000 2000000 10 8 find'); time.sleep(1.2); line('scanspace changed nopose 0 0 0 0 0 0 1'); line('scanrec stop'); time.sleep(1); s.assertIn('moved its coordinates', (d/'out').read_text()); told('roomA -'); s.assertEqual(ask(sock, op='get')['position']['status'], 'stale')
         (w/'room/things.json').unlink(); told('- -'); s.assertNotIn('Traceback', (d/'out').read_text())
     def test_find_reaches_the_service(s):

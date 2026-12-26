@@ -19,7 +19,7 @@ def tell(text):
     status = text; log('status:', text); beat()
 def beat():
     text = re.sub(r"[^\w .,:%-]", '', status)[:75]
-    try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; setprop debug.roomscan.state "$(date +%s) {saved_room() or "-"} {found.get("pid") or "-"}"; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
+    try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; setprop debug.roomscan.state "$(date +%s) {app.get("listening") and saved_room() or "-"} {found.get("pid") or "-"}"; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
     except (sp.TimeoutExpired, TypeError): return
     if out: app['boot'] = out[0][5:13]; app['answer'] = time.monotonic(); app['pids'] = (app.get('pids', [])+[out[1] if len(out) > 1 else None])[-2:]; share.headset(run(out[1]) if len(out) > 1 else None, app.get('height'))
 def saved_room():
@@ -148,14 +148,19 @@ MB_PER_SECOND = 5.5                        # of video, measured
 def follow():
     """Read the app's log until the connection drops"""
     lc = sp.Popen(['adb', '-s', serial, 'logcat', '-T', '1', '-s', 'WiVRn:I'], stdout=sp.PIPE, text=True, errors='replace')
-    cur = None; box = ''; first = True; missed = 0
+    cur = None; box = ''; first = True; missed = 0; quiet = 0; app['listening'] = False
+    def listening(): app['listening'] = True; beat()       # only now: the app may start to look for the saved room as soon as it hears of it
     try:
         for l in lines(lc):
             if cur and len(app.get('pids', [])) == 2 and cur[3] not in app['pids']:       # the app was closed or crashed: keep what there is
                 put(cur, 'scanrec stop\n'); close(cur); cur = None; tell('the app was closed, finishing the scan')
-            if l is None: continue
-            if first and 'scanrec' in l: first = False; continue      # the last line from before we connected
-            first = first and l.startswith('---')
+            if l is None:
+                quiet += 1
+                if quiet == 5 and not app['listening']: first = False; listening()      # connected, and the app has not said anything yet
+                continue
+            if first and not l.startswith('---'):
+                first = False; listening()
+                if 'scanrec' in l: continue                 # the last line from before we connected
             if 'scanbox ' in l: box = l
             if 'scanrec start ' in l:
                 if cur: close(cur)
@@ -182,7 +187,7 @@ def follow():
             elif 'scanpose ' in l:                          # it runs without us
                 missed += 1; missed == 60 and tell('failed: the recorder on the PC was restarted. Stop, and record again')
     finally:
-        lc.kill()
+        lc.kill(); app['listening'] = False
         if cur: close(cur); tell('failed: lost the headset while recording')
 
 if __name__ == '__main__':
