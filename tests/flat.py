@@ -1,4 +1,4 @@
-"""Large flat walls, floor and ceiling: find them in a finished cloud, and pull the points close to them onto the plane."""
+"""Large flat walls, floor and ceiling. Used by the tests to find walls. Pulling points onto them (snap) was tried and dropped, see docs/DEVLOG.md."""
 import numpy as np
 from scipy.spatial import cKDTree
 def normals(P, r=.2, k=120):

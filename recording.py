@@ -8,7 +8,7 @@ def read(d, fps=10):
     """im (n, eye, h, w) red at 1/4 size, t seconds, O (n, eye, 3), R (n, eye, 3, 3), keep: pixels without the number strip"""
     d = pathlib.Path(d); txt = (d/'poses.txt').read_text(); rows = np.array([[float(x) for x in l.split('scanpose ')[1].split()] for l in txt.splitlines() if 'scanpose ' in l]); t0, t1 = (int(x)/1e9 for x in re.search(r'scanrec start \d+ (\d+) (\d+)', txt).groups())
     if stop := re.search(r'scanrec stop (\d+)', txt): t1 = min(t1, int(stop[1])/1e9)
-    mp4 = (d/'video.mp4').exists(); src = d/('video.mp4' if mp4 else 'video.h264'); dec = sp.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-threads', '4', *([] if mp4 else ['-f', 'h264']), '-i', src, '-vf', f'scale={2*w}:{h}:flags=area,format=gbrp', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], stdout=sp.PIPE)
+    mp4 = (d/'video.mp4').exists(); src = d/('video.mp4' if mp4 else 'video.h264'); dec = sp.Popen(['ffmpeg', '-nostdin', '-v', 'fatal', '-threads', '4', *([] if mp4 else ['-f', 'h264']), '-i', src, '-vf', f'scale={2*w}:{h}:flags=area,format=gbrp', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], stdout=sp.PIPE)
     if mp4:
         raw = src.read_bytes(); i = raw.find(b'#VV1NSC0PET1ME2#'); n, = struct.unpack('<I', raw[i+28:i+32]); ft = np.array(struct.unpack(f'<{n}Q', raw[i+32:i+32+8*n]))/1e9; pose = Poses((rows[:, 0]+rows[:, 1])/1e9, rows); keep = np.ones((h, w), bool)
     else: fov = [float(x) for x in re.search(r'scanfov (.*)', txt)[1].split()[:4]]; strip = Strip(LENS, fov); keep = strip_mask(LENS, fov); byid = {int(r[17]): r for r in rows}; now = int(rows[0, 17])

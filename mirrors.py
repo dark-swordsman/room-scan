@@ -34,9 +34,23 @@ def find(M, tol=.05, angle=3, least=8, over=1.8, wide=.4):
         m = np.isin(M['pi'], ghost); o, x = M['O'][m], X[M['pi'][m]]; f = (o@n-d)/np.maximum((o-x)@n, 1e-6); ok = (f > 0)&(f < 1); hit = (o+(x-o)*f[:, None])[ok]; side = np.cross([0, 1, 0], n); h = np.stack([hit@side, hit[:, 1]], 1)
         out.append(dict(n=n, d=d, side=side, lo=np.percentile(h, 2, axis=0)-.05, hi=np.percentile(h, 98, axis=0)+.05, pairs=len(I), chance=chance, ghost=ghost))
     return out
-def through(m, O, P, xp=np):
+CELL = .05
+def crossing(m, O, P, xp=np):
+    """where the line from O to P goes through the plane: along, height, and whether it does with P at least 5 cm behind"""
+    n, side = xp.asarray(m['n']), xp.asarray(m['side']); a, b = O@n-m['d'], P@n-m['d']; f = a/xp.maximum(a-b, 1e-6); H = O+(P-O)*f[..., None]; return H@side, H[..., 1], (a > 0)&(b < -.05), b
+def through(m, O, P):
     """True for points P that were seen (from O) through the glass of mirror m"""
-    n, side, lo, hi = (xp.asarray(m[k]) for k in ('n', 'side', 'lo', 'hi')); a, b = O@n-m['d'], P@n-m['d']; f = a/xp.maximum(a-b, 1e-6); H = O+(P-O)*f[..., None]; u, v = H@side, H[..., 1]; return (a > 0)&(b < -.05)&(u > lo[0])&(u < hi[0])&(v > lo[1])&(v < hi[1])
+    u, v, ok, _ = crossing(m, O, P)
+    if 'open' not in m: lo, hi = m['lo'], m['hi']; return ok&(u > lo[0])&(u < hi[0])&(v > lo[1])&(v < hi[1])
+    i, j = np.floor((u-m['at'][0])/CELL).astype(int), np.floor((v-m['at'][1])/CELL).astype(int); s = m['open'].shape; ok &= (i >= 0)&(j >= 0)&(i < s[0])&(j < s[1]); r = np.zeros(len(P), bool); r[ok] = m['open'][i[ok], j[ok]]; return r
+def grow(m, chunks, most=1., share=.7, least=20):
+    """The reflections that were recognised cover only part of the glass. Extend over neighbouring squares of the plane that lines of
+    sight also pass through; the frame and the wall around it stop them, so this ends at the edge of the mirror."""
+    from scipy.ndimage import label
+    mid = (m['lo']+m['hi'])/2; at = mid-most; k = int(2*most/CELL); beyond, met = np.zeros((k, k)), np.zeros((k, k))
+    for P, O, *_ in chunks():
+        u, v, _, b = crossing(m, O, P); a = O@m['n']-m['d']; i, j = np.floor((u-at[0])/CELL).astype(int), np.floor((v-at[1])/CELL).astype(int); g = (a > .2)&(b < .1)&(i >= 0)&(j >= 0)&(i < k)&(j < k); np.add.at(met, (i[g], j[g]), 1); g &= b < -.15; np.add.at(beyond, (i[g], j[g]), 1)
+    c = lambda x, d: np.clip(np.floor((x-at)/CELL).astype(int)+d, 0, k); a, b = c(m['lo'], 0), c(m['hi'], 1); seed = np.zeros((k, k), bool); seed[a[0]:b[0], a[1]:b[1]] = True; ok = ((met >= least)&(beyond > share*met))|seed; lab = label(ok)[0]; m['open'] = np.isin(lab, np.unique(lab[seed])); m['at'] = at; m['m2'] = float(m['open'].sum()*CELL**2); return m
 def clean(M, mirrors):
     """the map without details that were mostly seen through a mirror"""
     bad = np.zeros(len(M['X']), bool)
