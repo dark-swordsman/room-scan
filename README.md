@@ -45,6 +45,10 @@ If it fails, the box stays where it was. Look at more of the room, with the ligh
 - **Fine-tune the box:** hold A and move the right controller; the box follows at a quarter of the speed. B saves. This changes the box now, not the saved room.
 - `./.venv/bin/python points.py` lists every touch and adjustment, and shows whether the errors look like a shift, a turn or a wrong size.
 
+### Let other programs use the room
+
+A small local service can share the room's position and named things (monitors, zones) with overlays and other programs: [docs/SHARED-ROOM.md](docs/SHARED-ROOM.md), format in [docs/ROOM-FORMAT.md](docs/ROOM-FORMAT.md). Optional and local only.
+
 ### Test without the headset
 
 `sim/make.py scans/<time> <folder>` turns a recording into a stand-in headset, and `sim/run.sh <folder> <seconds>` runs live finding on it. Project story and publishing checklist: `docs/DEVLOG.md`.
