@@ -73,14 +73,20 @@ def checks(l):
 
 viewer = None
 def view(l):
-    """Show the saved room: view.py runs until the app closes the view"""
+    """Show the saved room (scanview) or the check points (scanpoints): a program runs until the app closes the view"""
     global viewer
     if viewer: viewer.kill(); viewer.wait(); viewer = None
-    if 'scanview stop' in l: return tell('ready')
+    if 'scanview stop' in l or 'scanpoints stop' in l: return tell('ready')
+    if 'scanpoints start' in l: return view_points(in_room(l))
     f = in_room(l)
     if not f: return tell('failed: use Find my room first')
     tell('loading the saved room'); viewer = v = sp.Popen([PY, HERE/'view.py', serial, *(repr(float(x)) for x in (f['tr']['turn'], *f['tr']['shift']))], stdout=sp.PIPE, stderr=sp.STDOUT, text=True); n = v.stdout.readline().strip()
     if viewer is v: tell('saved room: '+n if 'details' in n else 'failed: could not show the room')
+def view_points(f):
+    global viewer
+    if not f: return tell('use Find my room first: points can only be saved after that')
+    viewer = v = sp.Popen([PY, HERE/'point_view.py', serial, *(repr(float(x)) for x in (f['tr']['turn'], *f['tr']['shift']))], stdout=sp.PIPE, stderr=sp.STDOUT, text=True); n = v.stdout.readline().strip()
+    if viewer is v: tell(n+' saved so far' if 'points' in n else 'failed: could not show the points')
 def shifted(l):
     """The room was moved by hand: use the corrected place from now on in this run of the app"""
     f = in_room(l); v = [float(x) for x in l.split('scanshift ')[1].split()[:4]]
@@ -121,7 +127,7 @@ def follow():
             if 'scanspace changed' in l: cur and jumped.add(cur[0]); found.clear(); last.clear(); share.moved("the headset's coordinates changed")       # newer apps only
             if 'scanheight ' in l: app['height'] = float(l.split('scanheight ')[1].split()[0])      # newer apps only
             if 'scanpoint ' in l or 'scanadjust ' in l: threading.Thread(target=checks, args=(l,), daemon=True).start()
-            if 'scanview ' in l: threading.Thread(target=view, args=(l,), daemon=True).start()
+            if 'scanview ' in l or 'scanpoints ' in l: threading.Thread(target=view, args=(l,), daemon=True).start()
             if 'scanshift ' in l: threading.Thread(target=shifted, args=(l,), daemon=True).start()
             if 'scanroom save' in l: threading.Thread(target=save_room, args=(l, box), daemon=True).start()
             if cur:
