@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of the shared room service with made-up positions; no headset and no other packages needed.
 Usage: python3 -m unittest tests.test_shared"""
-import json, math, os, pathlib, random, shutil, signal, socket, stat, subprocess as sp, sys, tempfile, time, unittest
+import json, math, os, pathlib, random, re, shutil, signal, socket, stat, subprocess as sp, sys, tempfile, time, unittest
 from shared import pose, things, wayvr_pin, zones
 from shared.client import ask, connect
 from shared.server import Room, SILENT
@@ -139,11 +139,12 @@ elif 'logcat' in a:
         n = len(l); time.sleep(.05)
 elif 'shell' in a:
     if (d/'gone').exists(): sys.exit(1)
+    with open(d/'said', 'a') as f: f.write(' '.join(a[a.index('shell')+1:])+'\n')
     print('boot-0123456789'); print((d/'pid').read_text())
 '''
 class Recorder(unittest.TestCase):
     """recorder.py with a pretend headset, speaking piano11's log lines"""
-    def test_find_reaches_the_service(s):
+    def start(s):
         d = pathlib.Path(tempfile.mkdtemp()); s.addCleanup(shutil.rmtree, d); w = d/'app'; w.mkdir(); [shutil.copy(TOP/f, w) for f in ('recorder.py', 'share.py')]; shutil.copytree(TOP/'shared', w/'shared'); make_room(w/'room')
         (w/'.venv/bin').mkdir(parents=True); (w/'.venv/bin/python').symlink_to(sys.executable); (w/'live.py').write_text('import sys, json\nfor l in sys.stdin:\n    if "stop" in l: break\nprint(json.dumps(dict(found=True, moved_m=1, looked_s=1, waited_s=1, transform=dict(turn=.5, shift=[1, 0, 2]))))\n')
         (d/'adb').write_text(FAKE_ADB); (d/'adb').chmod(0o755); (d/'pid').write_text('77'); (d/'log').write_text('an old line\n'); sock = str(d/'s'); env = dict(os.environ, PATH=f"{d}:{os.environ['PATH']}", FAKE=str(d), ROOM_REFERENCE_SOCKET=sock); env.pop('QUEST_SERIAL', None)
@@ -154,7 +155,18 @@ class Recorder(unittest.TestCase):
             while (p := ask(sock, op='get')['position'])['status'] != want: s.assertLess(time.monotonic(), e, f'still {p}'); time.sleep(.1)
             return p
         ps = [sp.Popen([sys.executable, '-m', 'shared.server', '--room', w/'room', '--socket', sock], cwd=TOP, stdout=sp.DEVNULL)]; s.addCleanup(lambda: [(p.terminate(), p.wait()) for p in ps]); time.sleep(.5)
-        ps.append(sp.Popen([sys.executable, 'recorder.py', '--no-open'], cwd=w, env=env, stdout=open(d/'out', 'w'), stderr=sp.STDOUT)); time.sleep(1); wait('unknown')
+        ps.append(sp.Popen([sys.executable, 'recorder.py', '--no-open'], cwd=w, env=env, stdout=open(d/'out', 'w'), stderr=sp.STDOUT)); time.sleep(1); wait('unknown'); return d, w, sock, line, wait
+    def test_state_for_the_app(s):
+        """The app only searches on its own when this says that a room is saved and not found yet"""
+        d, w, sock, line, wait = s.start()
+        def told(want, secs=8):
+            e = time.monotonic()+secs
+            while (got := (re.findall(r'debug.roomscan.state "[^"]*\) ([^"]*)"', (d/'said').read_text()) or [''])[-1]) != want: s.assertLess(time.monotonic(), e, got); time.sleep(.1)
+        told('roomA -'); line('scanrec start 20 1000000 2000000 10 8 find'); line('scanrec stop'); told('roomA 77'); line('scanspace changed nopose 0 0 0 0 0 0 1'); told('roomA -')
+        line('scanrec start 20 1000000 2000000 10 8 find'); time.sleep(1.2); line('scanspace changed nopose 0 0 0 0 0 0 1'); line('scanrec stop'); time.sleep(1); s.assertIn('moved its coordinates', (d/'out').read_text()); told('roomA -'); s.assertEqual(ask(sock, op='get')['position']['status'], 'stale')
+        (w/'room/things.json').unlink(); told('- -'); s.assertNotIn('Traceback', (d/'out').read_text())
+    def test_find_reaches_the_service(s):
+        d, w, sock, line, wait = s.start()
         line('scanrec start 60 1000000 2000000 30 0.5 find'); line('scanrec stop'); p = wait('known'); s.assertFalse(pose.differs(p['spaces']['headset_stage'], pose_of(dict(turn=.5, shift=[1, 0, 2]))))
         (d/'pid').write_text('78'); s.assertIn('restarted', wait('stale')['reason']); line('scanrec start 60 1000000 2000000 30 0.5 find', 78); time.sleep(1.2); line('scanrec stop', 78); wait('known')
         line('scanheight 0.25', 78); line('scanspace changed', 78); s.assertIn('coordinates changed', wait('stale')['reason']); (d/'pid').write_text(''); time.sleep(5.5); s.assertEqual(wait('stale')['status'], 'stale'); s.assertNotIn('Traceback', (d/'out').read_text())

@@ -19,9 +19,14 @@ def tell(text):
     status = text; log('status:', text); beat()
 def beat():
     text = re.sub(r"[^\w .,:%-]", '', status)[:75]
-    try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
+    try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; setprop debug.roomscan.state "$(date +%s) {saved_room() or "-"} {found.get("pid") or "-"}"; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
     except (sp.TimeoutExpired, TypeError): return
     if out: app['boot'] = out[0][5:13]; share.headset(run(out[1]) if len(out) > 1 else None, app.get('height'))
+def saved_room():
+    """Name of the saved room, None if there is none"""
+    try: r = json.loads((HERE/'room/things.json').read_text())['scan']
+    except (OSError, ValueError, KeyError): return None
+    return r if isinstance(r, str) and re.fullmatch(r'[\w.-]{1,39}', r) else None
 def run(pid): return f"{app.get('boot', '')}:{pid}"      # one run of the app: its coordinates hold until it closes
 def heartbeat():
     while True:
@@ -31,6 +36,7 @@ def heartbeat():
 app = {}                                   # what the headset told us: boot id, height setting
 found = {}                                 # last found position of the room, and the app run it belongs to
 dropped = set()                            # recordings cancelled on the headset
+jumped = set()                             # recordings during which the headset moved its coordinates
 last = {}                                  # last finished recording and the app run it came from
 PY = HERE/'.venv/bin/python'
 def live(d, p, pid, find):
@@ -40,6 +46,7 @@ def live(d, p, pid, find):
         if d in dropped: return
         if not out.strip(): return tell('failed: see error.log')
         q = json.loads(out.strip().splitlines()[-1]); log(q)
+        if d in jumped: return tell('failed: the headset moved its coordinates. Please do that again')
         if find:
             if not q['found']: return tell('failed: could not find the room. Is it saved, and are the lights on?')
             found.update(tr=q['transform'], pid=pid, scan=d.name); share_found(); return tell(f"room found: box moved {q['moved_m']*100:.0f} cm, looked {q['looked_s']:.1f} s, waited {q['waited_s']:.1f} s")
@@ -111,7 +118,7 @@ def follow():
                 p = sp.Popen([PY, HERE/'live.py', *args], stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(d/'error.log', 'w'), text=True); threading.Thread(target=live, args=(d, p, l.split()[2], find), daemon=True).start()
                 if box: (d/'box.txt').write_text(box)
                 cur = d, p, open(d/'poses.txt', 'w'); tell('look around' if find else 'recording until you press A')
-            if 'scanspace changed' in l: found.clear(); last.clear(); share.moved("the headset's coordinates changed")       # newer apps only
+            if 'scanspace changed' in l: cur and jumped.add(cur[0]); found.clear(); last.clear(); share.moved("the headset's coordinates changed")       # newer apps only
             if 'scanheight ' in l: app['height'] = float(l.split('scanheight ')[1].split()[0])      # newer apps only
             if 'scanpoint ' in l or 'scanadjust ' in l: threading.Thread(target=checks, args=(l,), daemon=True).start()
             if 'scanview ' in l: threading.Thread(target=view, args=(l,), daemon=True).start()
