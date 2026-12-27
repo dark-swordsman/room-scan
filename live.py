@@ -44,10 +44,18 @@ def strip_mask(lens, fov):
     for e, (a, b) in enumerate(((l, r), (-r, -l))):
         q = ray([*lens, e], (xx+.5)*Q-.5, (yy+.5)*Q-.5); z = np.maximum(q[..., 2], 1e-3); nx, ny = (q[..., 0]/z-a)/(b-a)*2-1, (-q[..., 1]/z-u)/(d-u)*2-1; keep &= ~((np.abs(nx) < .62)&(np.abs(ny-BAR_Y) < .13))
     return keep
+GOOD, FINE = .05, .02                       # m, see landmarks.about: good enough to be taken, and nothing to gain by looking on, unless the app asks for more
+def meter(line):
+    """does the app show a meter, and at how many m should the search end by itself? '... find meter 10': at 1 cm"""
+    v = line.split('scanrec start ')[1].split(); i = v.index('meter')+1 if 'meter' in v else 0
+    return i > 0, min(max(int(v[i])/1000, .001), GOOD) if 0 < i < len(v) and v[i].isdigit() else FINE
+def wanted(k):
+    """is picture k of a search used? All of the first 120, then fewer: they add little, and every calculation needs all of them"""
+    return k < 120 or (k < 360 and k % 2 == 0) or k % 4 == 0
 class Stream:
     """Pictures with the head position that belongs to each, as they come in"""
     def __init__(s, folder, serial, rate, bitrate, note):
-        s.note, s.serial, s.gap = note, serial, 1e9/rate; s.lens = json.loads((find.HERE/'lens.json').read_text())['lens']; s.poses = {}; s.newest = 0; s.fov = []; s.window = [0, float('inf')]; s.meter = False; s.ended = threading.Event(); s.cancelled = False
+        s.note, s.serial, s.gap = note, serial, 1e9/rate; s.lens = json.loads((find.HERE/'lens.json').read_text())['lens']; s.poses = {}; s.newest = 0; s.fov = []; s.window = [0, float('inf')]; s.meter, s.fine = False, FINE; s.ended = threading.Event(); s.cancelled = False
         s.out = queue.Queue(); s.seen = s.unread = s.late = s.behind = 0; s.begin_wall = None; threading.Thread(target=s.listen, daemon=True).start()
         s.closed = False; s.no_video = None; s.record = lambda: sp.Popen(['adb', '-s', serial, 'exec-out', f'screenrecord --output-format=h264 --size 3664x1920 --bit-rate {bitrate} --time-limit 0 -'], stdout=sp.PIPE, stderr=sp.DEVNULL); s.rec = s.record()
         # no '-fflags nobuffer': it drops the first picture, and the headset sends the next complete one only after 900
@@ -58,7 +66,7 @@ class Stream:
             try:
                 if 'scanpose ' in l: r = np.array(l.split('scanpose ')[1].split(), float); s.poses[int(r[17])] = r; s.newest = int(r[17])
                 elif 'scanfov ' in l: s.fov = [float(x) for x in l.split('scanfov ')[1].split()[:4]]
-                elif 'scanrec start ' in l: s.meter = 'meter' in l.split('scanrec start ')[1].split(); s.window = [int(x) for x in l.split('scanrec start ')[1].split()[1:3]]       # the end is only a limit, normally the app stops before
+                elif 'scanrec start ' in l: s.meter, s.fine = meter(l); s.window = [int(x) for x in l.split('scanrec start ')[1].split()[1:3]]       # the end is only a limit, normally the app stops before
                 elif 'scanrec stop' in l:
                     v = l.split('scanrec stop')[1].split()
                     if v: s.window[1] = min(s.window[1], int(v[0]))
@@ -119,20 +127,20 @@ class Stream:
     def close(s): s.closed = True; s.rec.kill(); s.dec.kill()
     def report(s, used, lag): s.note(f'{s.seen} pictures, {s.unread} without a readable number, {s.late} without a head position, {used} used, {s.behind} times behind; delay from arrival to done {np.median(lag)*1000 if lag else 0:.0f} ms')
 def eyes(red): return np.ascontiguousarray(np.stack([red[:, :w], red[:, w:]]))
-GOOD, FINE = .05, .02                       # m, see landmarks.about: good enough to be taken, and nothing to gain by looking on
 PATIENCE = 8                                # seconds, for apps without a meter: after that any trusted match has to do
-def enough(answers, looked, meter, asked):
+def enough(answers, looked, meter, asked, fine=FINE):
     """Stop by itself? Every new picture helps, and with a meter the user can take the match before that. asked: the user started the
     search. Nobody waits for a perfect one at the start of a stream"""
     if len(answers) < 2 or not all(landmarks.trusted(a[4]) for a in answers[-2:]) or np.linalg.norm(answers[-1][3]-answers[-2][3]) >= .02: return False
     off = landmarks.about(answers[-1][4])
-    return off <= FINE or (off <= GOOD and (not meter or (not asked and looked > 5))) or (not meter and looked > PATIENCE)
+    return off <= fine or (off <= GOOD and (not meter or (not asked and looked > 5))) or (not meter and looked > PATIENCE)
 def do_find(folder, serial, ident, note, say):
     s = Stream(folder, serial, 8, 25_000_000, note); sh = sp.Popen(['adb', '-s', serial, 'shell'], stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL, text=True)
     things = json.loads((find.ROOM/'things.json').read_text()); box = things['piano']; at = np.array(box['origin'] if box else [0., 0, 0]); room = dict(np.load(find.ROOM/'spots.npz')); spots = landmarks.Spots(s.lens); note('ready')
-    answers = []; job = None; result = None; lag = []; used = 0; first = None; el = 0
+    answers = []; job = None; result = None; lag = []; used = k = 0; first = None; el = 0; over = False
     def asked(): return s.window[1]-s.window[0] > 30e9                                     # the search at the start of a stream is shorter
     def tell_match(q):
+        if over: return
         off = landmarks.about(q); sh.stdin.write(f"setprop debug.roomscan.match '{ident} {-1 if off is None else max(1, round(off*1000))}'\n"); sh.stdin.flush()
     def attempt(b, t):
         t1 = time.time(); b = b.solve(); q = b and landmarks.locate(room, b, s.lens)
@@ -141,13 +149,15 @@ def do_find(folder, serial, ident, note, say):
     def copy(x): c = landmarks.Spots(s.lens); c.F, c.O, c.R, c.M, c.dirs, c.off = (list(y) for y in (x.F, x.O, x.R, x.M, x.dirs, x.off)); return c
     for wall, t, red, O, R in s.pictures():
         if first is None: first = t; note('looking started')
-        spots.add(eyes(red), O, R); used += 1; lag.append(time.time()-wall); el = (t-first)/1e9
+        el = (t-first)/1e9; k += 1
+        if wanted(k-1): spots.add(eyes(red), O, R); used += 1; lag.append(time.time()-wall)
         if job is None or not job.is_alive():
-            if enough(answers, el, s.meter, asked()): result = answers[-1]; break
-            if el > 1.2: job = threading.Thread(target=attempt, args=(copy(spots), el)); job.start()
-    if job: job.join()
+            if enough(answers, el, s.meter, asked(), s.fine): result = answers[-1]; break
+            if el > 1.2: job = threading.Thread(target=attempt, args=(copy(spots), el), daemon=True); job.start()
     if s.cancelled: return s.close()
-    if result is None and enough(answers, el, s.meter, asked()): result = answers[-1]
+    if result is None and answers and s.meter and landmarks.trusted(answers[-1][4]) and landmarks.about(answers[-1][4]) <= GOOD: result = answers[-1]      # what the user saw. The next calculation may take longer than the app waits
+    if result is None and job: job.join()
+    if result is None and enough(answers, el, s.meter, asked(), s.fine): result = answers[-1]
     if result is None and used > 3:                                                        # time is up: one last try with everything
         attempt(spots, el)
         result = next((a for a in reversed(answers) if landmarks.trusted(a[4]) and (a is answers[-1] or landmarks.about(a[4]) <= GOOD)), None)        # what the user took must not get lost
@@ -155,7 +165,7 @@ def do_find(folder, serial, ident, note, say):
     if result and box:
         el, R, shift, here, q = result; turn = np.arctan2(R[0, 2], R[0, 0]); yaw = float((box['yaw']-turn+np.pi) % (2*np.pi)-np.pi)
         place = R.T@(-np.asarray(shift))                     # of the room in the headset's coordinates, for the boxes that are not saved here
-        tell_match(q)                                        # first: the app reads it when the box arrives
+        tell_match(q); over = True                           # first: the app reads it when the box arrives. A calculation that still runs says nothing any more
         sh.stdin.write(f"setprop debug.roomscan.place '{ident} {things['scan']} {' '.join(f'{x:.5f}' for x in (-turn, *place))}'\n")
         sh.stdin.write(f"setprop debug.roomscan.box '{ident} {' '.join(f'{x:.4f}' for x in (*here, yaw, box['width'], box['depth']))}'\n"); sh.stdin.flush()
         say(found=True, about_m=landmarks.about(q), moved_m=float(np.linalg.norm(here-at)), turn_deg=float(np.degrees(turn)), match=q, looked_s=el, waited_s=time.time()-s.begin_wall-el, box=[*map(float, here), yaw], transform=dict(turn=float(turn), shift=shift.tolist()))
