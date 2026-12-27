@@ -47,11 +47,24 @@ The PC side is `recorder.py` (starts `live.py` for each recording), run by the u
 
 If it fails, the box stays where it was. Look at more of the room, with the lights as they were when you saved it. The saved room is in `room/` (private, not in git), the one before it in `room/old/`. Each try keeps its log in `scans/<time>/live.log`.
 
+### Add to the saved room (piano14 or later)
+
+For another floor, or more detail somewhere. Everything you marked stays where it is, because the coordinates of the room stay.
+
+1. Room > Find my room, then walk to the part you want to add, without restarting the app.
+2. Room > Room scan > Add to it. Record as usual, A ends it. The status says how many square metres are new, usually within a minute.
+3. Not good? "Take it out" on the same page removes the last addition. The last 5 steps are kept in `room/added/` (private, not in git).
+
+- If the recording shows enough of the saved room (40 details, for example the first steps of the stairs), it is lined up by those. Otherwise the place from Find my room is used, and the headset's own drift on the way there stays in: start in the known part when you can.
+- Two recordings of the same place never agree exactly: 18 mm between two of one whole flat. Recording everything again makes surfaces thicker, not better. Use Record and Save as my room for that.
+- Upper floors get their own floor plan, warning dots and suggestions.
+- By hand: `.venv/bin/python add.py scans/<time>`, `add.py undo`. Test: `.venv/bin/python -m unittest tests.test_add`
+
 ### Measure and correct the error
 
 - **Show the saved room** (piano11 or later): after Find my room, Debug > Show draws the saved room over the real one. Blue-green dots are details, orange dots are surfaces. Hold A and move the right controller to shift it; it follows at a quarter of the speed and turns around the controller. B saves and closes. The box moves along, and check points use the corrected place until the app restarts. The saved room itself does not change.
-- **Several boxes** (piano12 or later): Find my room moves all of them. With the [room service](docs/SHARED-ROOM.md) running, other programs can see the boxes, and "Boxes from the PC" adds rectangles that were named there, such as monitors.
-- **On its own** (piano12 or later): with a saved room and the recorder running, the app looks for the room once when the first stream starts, and suggests it when the headset moved its coordinates. Boxes > Find my room automatically turns that off.
+- **Several boxes** (piano12 or later): Find my room moves all of them. With the [room service](docs/SHARED-ROOM.md) running, other programs can see the boxes, and Room > "Cutouts from the PC" adds rectangles that were named there, such as monitors.
+- **On its own** (piano12 or later): with a saved room and the recorder running, the app looks for the room once when the first stream starts, and suggests it when the headset moved its coordinates. Room > Find my room automatically turns that off.
 - **Check points:** Debug > Touch points. Touch the same corners with the front tip of the right controller after each Find my room. The first touch of each point is the reference; later ones show how far off they are. The right stick chooses the number. From piano12 on the saved points are drawn in the room with their numbers, and a touch more than 30 cm from the saved place has to be confirmed.
 - **Fine-tune the box:** hold A and move the right controller; the box follows at a quarter of the speed. B saves. This changes the box now, not the saved room.
 - `./.venv/bin/python points.py` lists every touch and adjustment, and shows whether the errors look like a shift, a turn or a wrong size.

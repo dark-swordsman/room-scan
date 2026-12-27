@@ -169,6 +169,18 @@ class Recorder(unittest.TestCase):
         line('scanrec start 20 1000000 2000000 10 8 find'); line('scanrec stop'); told('roomA 77'); line('scanspace changed nopose 0 0 0 0 0 0 1'); told('roomA -')
         line('scanrec start 20 1000000 2000000 10 8 find'); time.sleep(1.2); line('scanspace changed nopose 0 0 0 0 0 0 1'); line('scanrec stop'); time.sleep(1); s.assertIn('moved its coordinates', (d/'out').read_text()); told('roomA -'); s.assertEqual(ask(sock, op='get')['position']['status'], 'stale')
         (w/'room/things.json').unlink(); told('- -'); s.assertNotIn('Traceback', (d/'out').read_text())
+    def test_add_to_the_room(s):
+        """a recording that is added to the saved room: with the found place, then undone; never the recording that Save as my room uses"""
+        d, w, sock, line, wait = s.start(); out = lambda: (d/'out').read_text()
+        def told(what, secs=10):
+            e = time.monotonic()+secs
+            while what not in out(): s.assertLess(time.monotonic(), e, out()[-900:]); time.sleep(.1)
+        (w/'add.py').write_text('import sys, json\nprint(json.dumps(dict(ok=True, new_m2=12.4) if len(sys.argv) in (2, 6) else dict(ok=False, why="arguments")), file=open("added", "a")); open("args", "a").write(" ".join(sys.argv[1:])+"\\n")\nprint(json.dumps(dict(ok=True, new_m2=12.4)))\n')
+        (w/'live.py').write_text('import sys, json\nfor l in sys.stdin:\n    if "stop" in l: break\nprint(json.dumps(dict(found=True, moved_m=1, looked_s=1, waited_s=1, transform=dict(turn=.5, shift=[1, 0, 2])) if sys.argv[1] == "find" else dict(ok=True, seconds=9, frames=50, points=99, painted_m2=20, details=1000)))\n')
+        line('scanrec start 60 1000000 2000000 30 4 add'); line('scanrec stop'); told('added to your room: 12 square metres are new'); args = lambda: [l.split()[1:] for l in (w/'args').read_text().splitlines()]; s.assertEqual(args(), [[]], 'the place is not known')
+        line('scanrec start 60 1000000 2000000 30 4 find'); line('scanrec stop'); told('room found'); line('scanrec start 60 1000000 2000000 30 4 add'); time.sleep(1.2); line('scanrec stop'); e = time.monotonic()+10
+        while len(args()) < 2: s.assertLess(time.monotonic(), e, out()[-900:]); time.sleep(.1)
+        s.assertEqual([float(x) for x in args()[1]], [.5, 1, 0, 2]); line('scanroom undo'); told('the last addition is out again'); s.assertEqual((w/'args').read_text().splitlines()[2], 'undo'); line('scanroom save 5'); told('record the room first'); s.assertIn("debug.roomscan.plan '0 0'", (d/'said').read_text()); s.assertNotIn('Traceback', out())
     def test_find_reaches_the_service(s):
         d, w, sock, line, wait = s.start()
         line('scanrec start 60 1000000 2000000 30 0.5 find'); line('scanrec stop'); p = wait('known'); s.assertFalse(pose.differs(p['spaces']['headset_stage'], pose_of(dict(turn=.5, shift=[1, 0, 2]))))

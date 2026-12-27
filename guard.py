@@ -17,6 +17,22 @@ def levels(p):
     big = np.nonzero(wide > max(.12*area, .35*wide.max()))[0]; at = lambda i: (max(range(max(i-2, 0), min(i+3, len(wide))), key=lambda j: full[j])+y.min()-1+.5)*.03
     low = at(big[0]) if len(big) else float(np.percentile(p[:, 1], 1)); high = at(big[-1]) if len(big) else 0
     return float(low), float(high) if high-low > 1.8 else None         # None: the ceiling was not recorded
+def storeys(p, floor, ceiling):
+    """(floor, ceiling) of each storey, from below. An upper floor is a level with things standing on it, at least 2 m above the one below"""
+    q = np.unique(np.floor(p/[.1, .03, .1]).astype(int), axis=0); area = len(np.unique(q[:, [0, 2]], axis=0)); y0 = q[:, 1].min(); full = np.convolve(np.bincount(q[:, 1]-y0), [1, 1, 1], 'same'); out = []; low = floor
+    flat = np.array([n > .05*area and n > 2.5*np.median(full[max(i-15, 0):i+16]) for i, n in enumerate(full)])         # walls alone cover some of every height
+    while True:
+        up = None
+        for i in range(max(int((low+2)/.03)-y0, 0), len(full)):
+            if not flat[i] or full[i] < full[max(i-3, 0):i+4].max(): continue
+            y = (i+y0+.5)*.03; on = np.unique(q[np.abs(q[:, 1]-i-y0) <= 1][:, [0, 2]]//2, axis=0); h = (q[:, 1]+.5)*.03-y; over = np.unique(np.c_[q[:, [0, 2]]//2, np.floor(h/.3).astype(int)][(h > .3)&(h < 1.8)], axis=0)
+            c, n = np.unique(over[:, :2], axis=0, return_counts=True); tall = c[n >= 4]                      # walls and such, 1.2 m and more of them
+            reach = {tuple(x) for x in tall}; m = sum(any((a+i_, b+j) in reach for i_ in (-1, 0, 1) for j in (-1, 0, 1)) for a, b in on)
+            if m >= 25: up = y if up is None or y-up < .7 else up                # the ceiling below also has them above it: the floor is the higher one
+        if up is None and not out: return [(low, ceiling)]
+        k = [i for i in range(max(int((low+1.8)/.03)-y0, 0), min(int((up-.06)/.03)-y0 if up else len(full), len(full))) if flat[i]]
+        if up is None: return out+[(low, float((max(k, key=lambda i: full[i])+y0+.5)*.03) if k else None)]
+        out.append((low, float((max(k, key=lambda i: full[i])+y0+.5)*.03) if k else up-.05)); low = float(up)
 def runs(b):
     """first and last+1 of each run of True"""
     d = np.diff(np.r_[0, b.astype(int), 0]); return list(zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]))
@@ -89,10 +105,14 @@ def boxed(name, ends=None, rect=None, height=2.):
     else: m, (w, d), a = rect; x = np.array([np.cos(a), np.sin(a)]); yaw = np.arctan2(-x[1], x[0]); back = np.array([-np.sin(yaw), -np.cos(yaw)]); at = m-back*d/2
     return dict(name=name, kind='wall' if ends else 'box', x=float(at[0]), z=float(at[1]), yaw=float(yaw), width=float(w), depth=float(d), height=float(height))
 def build(p, room):
-    floor, ceiling = levels(thin(p, .04)[0]); q = plan(p, floor, ceiling); b, lo = grid(q); W = walls(q, 1.3); F = furniture(q, b, lo, W)
-    d, n = thin(p, .08); d = d[(n >= 3)&(d[:, 1] > floor+.08)&(d[:, 1] < (ceiling-.12 if ceiling else floor+2.6))]; d = d[np.random.default_rng(0).permutation(len(d))[:MAX_DOTS]]; l = outline(b, lo)[:MAX_LINES]
-    s = [boxed(f'Wall {i+1}', ends=w[:2], height=max(w[2], 2.)) for i, w in enumerate(W)][:MAX_SUGGESTIONS//2]; s += [boxed(f'Furniture {i+1}', rect=f[:3], height=f[3]) for i, f in enumerate(F)][:MAX_SUGGESTIONS-len(s)]
-    y = np.full(len(l), floor+.03); l = np.c_[l[:, 0], y, l[:, 1], l[:, 2], y, l[:, 3]]
+    t = thin(p, .04)[0]; floor, ceiling = levels(t); all_ = storeys(t, floor, ceiling); D, N = thin(p, .08); dots, lines, s = [], [], []
+    for k, (low, high) in enumerate(all_):
+        q = plan(p, low, high)
+        if k and len(q) < 200: continue
+        b, lo = grid(q); W = walls(q, 1.3); F = furniture(q, b, lo, W); d = D[(N >= 3)&(D[:, 1] > low+.08)&(D[:, 1] < (high-.12 if high else low+2.6))]; dots.append(d[np.random.default_rng(0).permutation(len(d))[:MAX_DOTS//len(all_)]])
+        l = outline(b, lo)[:MAX_LINES//len(all_)]; y = np.full(len(l), low+.03); lines.append(np.c_[l[:, 0], y, l[:, 1], l[:, 2], y, l[:, 3]]); on = f' on floor {k+1}' if k else ''; y = dict(y=low) if k else {}; most = MAX_SUGGESTIONS//len(all_)
+        w = [dict(boxed(f'Wall {i+1}{on}', ends=x[:2], height=max(x[2], 2.)), **y) for i, x in enumerate(W)][:most//2]; s += w+[dict(boxed(f'Furniture {i+1}{on}', rect=f[:3], height=f[3]), **y) for i, f in enumerate(F)][:most-len(w)]
+    d, l = np.concatenate(dots), np.concatenate(lines)
     return dict(version=VERSION, room=room, floor=round(floor, 4), dots=len(d), lines=len(l), suggestions=[{k: round(v, 4) if isinstance(v, float) else v for k, v in x.items()} for x in s]), d, l
 def packed(head, d, l):
     mm = lambda a: np.clip(np.rint(np.asarray(a)*1000), -32767, 32767).astype('<i2').tobytes(); return json.dumps(head, separators=(',', ':')).encode()+b'\n'+mm(d)+mm(l)

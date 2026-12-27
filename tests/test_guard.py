@@ -37,6 +37,13 @@ class Guard(unittest.TestCase):
         def middle(x): return x['x']-math.sin(x['yaw'])*x['depth']/2, x['z']-math.cos(x['yaw'])*x['depth']/2
         for name in ('table', 'stool'): c, size, a = THINGS[name]; m = [x for x in boxes if math.dist(middle(x), (c[0], c[2])) < .08]; s.assertEqual(len(m), 1, name); s.assertAlmostEqual(m[0]['height'], c[1]+size[1]/2, delta=.08); [(s.assertGreater(got, want-.03), s.assertLess(got, want+.12)) for got, want in zip(sorted((m[0]['width'], m[0]['depth'])), sorted((size[0], size[2])))]           # rather too large: the floor plan has steps of 4 cm
         table = [x for x in boxes if math.dist(middle(x), (1.2, .2)) < .08][0]; turned = math.degrees(table['yaw'])-20; s.assertLess(abs(math.remainder(turned, 90)), 6); s.assertFalse([x for x in boxes if math.dist(middle(x), (.1, .9)) < .4], 'the lamp is not furniture'); s.assertLess(len(S), 12)
+    def test_two_floors(s):
+        """another room above, smaller, with a stool; the stairs in between"""
+        up = made_up(seed=4); up = up[(abs(up[:, 0]) < 2.1)&(up[:, 2] < .4)]+[0, 2.8, 0]; stairs = np.concatenate([np.random.default_rng(k).uniform((1.2, .28*k+FLOOR-.02, 2.2-.25*k), (1.9, .28*k+FLOOR+.02, 2.45-.25*k), (600, 3)) for k in range(1, 10)]); p = np.concatenate([made_up(), up, stairs])
+        t = guard.thin(p, .04)[0]; f = guard.storeys(t, *guard.levels(t)); s.assertEqual(len(f), 2, f); s.assertLess(max(abs(np.array(f)-[[FLOOR, FLOOR+2.5], [FLOOR+2.8, FLOOR+5.3]]).ravel()), .08, f)
+        h, d, l = unpacked(guard.packed(*guard.build(p, 'r'))); s.assertAlmostEqual(h['floor'], FLOOR, delta=.03); flat = (abs(d[:, 0]) < 1)&(abs(d[:, 2]) < .3)&(d[:, 1] > FLOOR+2.35)&(d[:, 1] < FLOOR+2.87); s.assertEqual(int(flat.sum()), 0, 'no dots on the floor to walk on')
+        s.assertEqual({round(float(y), 1) for y in l[:, 1]}, {round(FLOOR+.03, 1), round(FLOOR+2.83, 1)}); high = [x for x in h['suggestions'] if 'y' in x]; s.assertTrue(high and all(abs(x['y']-FLOOR-2.8) < .06 for x in high)); s.assertTrue([x for x in h['suggestions'] if 'y' not in x])
+        t = guard.thin(made_up(), .04)[0]; s.assertEqual(len(guard.storeys(t, *guard.levels(t))), 1)
     def test_poor_scans(s):
         r = np.random.default_rng(2)
         for p in (r.uniform(-1, 1, (3000, 3)), made_up()[:400], np.concatenate([made_up(), r.uniform(-30, 30, (300, 3))])): h, d, l = unpacked(guard.packed(*guard.build(p, 'r'))); s.assertTrue(np.isfinite(d).all() and np.isfinite(l).all()); s.assertLessEqual(len(h['suggestions']), guard.MAX_SUGGESTIONS)

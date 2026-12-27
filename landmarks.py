@@ -18,7 +18,15 @@ def detect(g, n=1500):
 def pairs(a, b, ratio=.8):
     """mutual best matches between two descriptor sets, clearly better than the second best"""
     if len(a) < 2 or len(b) < 2: return np.zeros((0, 2), int)
+    if len(a)*len(b) > 2e8: return many_pairs(a, b, ratio)
     s = a@b.T; i = np.arange(len(a)); j = s.argmax(1); d1 = 2-2*s[i, j]; s2 = s.copy(); s2[i, j] = -1; d2 = 2-2*s2.max(1); ok = (s.argmax(0)[j] == i)&(d1 < ratio**2*d2); return np.c_[i[ok], j[ok]]
+def many_pairs(a, b, ratio, block=2000):
+    """the same for two whole recordings, a part at a time: all at once would need many GB"""
+    j = np.zeros(len(a), int); s1, s2 = np.zeros((2, len(a)), 'f4'); best = np.full(len(b), -9, 'f4'); back = np.zeros(len(b), int)
+    for k in range(0, len(a), block):
+        s = a[k:k+block]@b.T; n = np.arange(len(s)); i = s.argmax(0); v = s[i, np.arange(len(b))]; new = v > best; best[new] = v[new]; back[new] = i[new]+k
+        q = s.argmax(1); j[k:k+block] = q; s1[k:k+block] = s[n, q]; s[n, q] = -1; s2[k:k+block] = s.max(1)
+    i = np.arange(len(a)); ok = (back[j] == i)&(2-2*s1 < ratio**2*(2-2*s2)); return np.c_[i[ok], j[ok]]
 def triangulate(O, D, pi, n, keep):
     A = (np.eye(3)-D[:, :, None]*D[:, None])*keep[:, None, None]; M = np.zeros((n, 3, 3)); b = np.zeros((n, 3)); np.add.at(M, pi, A); np.add.at(b, pi, np.einsum('nij,nj->ni', A, O)); return np.linalg.solve(M+1e-9*np.eye(3), b[..., None])[..., 0]
 class Spots:
@@ -58,6 +66,7 @@ def locate(A, B, lens, tol=.10):
     """Turn and shift (new -> saved) from recognised spots. Returns R, t, quality; None when too little is recognised"""
     m = pairs(B['D'], A['D'], .85)
     if len(m) < 6: return None
+    if len(m) > 3000: m = m[np.sort(np.random.default_rng(0).permutation(len(m))[:3000])]        # whole recordings: plenty
     P, Q = B['X'][m[:, 0]], A['X'][m[:, 1]]; rng = np.random.default_rng(0); n = len(m); i, j = rng.integers(n, size=(2, 4000)); dp, dq = P[j]-P[i], Q[j]-Q[i]; lp, lq = np.hypot(dp[:, 0], dp[:, 2]), np.hypot(dq[:, 0], dq[:, 2]); ok = (lp > .3)&(np.abs(lp-lq) < .1)&(np.abs(dp[:, 1]-dq[:, 1]) < .1); i, j, dp, dq = i[ok], j[ok], dp[ok], dq[ok]
     if not len(i): return None
     a = np.arctan2(dq[:, 0], dq[:, 2])-np.arctan2(dp[:, 0], dp[:, 2]); c, s = np.cos(a), np.sin(a); turn = lambda p: np.stack([c[:, None]*p[:, 0]+s[:, None]*p[:, 2], np.broadcast_to(p[:, 1], (len(c), len(p))), -s[:, None]*p[:, 0]+c[:, None]*p[:, 2]], -1)

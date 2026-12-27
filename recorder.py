@@ -19,7 +19,7 @@ def tell(text):
     status = text; log('status:', text); beat()
 def beat():
     text = re.sub(r"[^\w .,:%-]", '', status)[:75]
-    try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; setprop debug.roomscan.state "$(date +%s) {app.get("listening") and saved_room() or "-"} {found.get("pid") or "-"}"; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
+    try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; setprop debug.roomscan.state "$(date +%s) {app.get("listening") and saved_room() or "-"} {found.get("pid") or "-"}"; setprop debug.roomscan.plan {plan_age()}; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
     except (sp.TimeoutExpired, TypeError): return
     if out: app['boot'] = out[0][5:13]; app['answer'] = time.monotonic(); app['pids'] = (app.get('pids', [])+[out[1] if len(out) > 1 else None])[-2:]; share.headset(run(out[1]) if len(out) > 1 else None, app.get('height'))
 def saved_room():
@@ -43,7 +43,7 @@ PY = HERE/'.venv/bin/python'
 def no_memory(d):
     """Did the scanner or the video decoder run out of graphics memory?"""
     return any(re.search('out.?of.?memory', f.read_text(errors='replace'), re.I) for f in (d/'error.log', d/'ffmpeg.log') if f.exists())
-def live(d, p, pid, find):
+def live(d, p, pid, find, add=False):
     """Wait for live.py. It sends paint and the found box to the app itself"""
     try:
         out = p.stdout.read(); p.wait(timeout=60)
@@ -59,6 +59,7 @@ def live(d, p, pid, find):
             if not q['found']: return tell('failed: could not find the room. Is it saved, and are the lights on?')
             found.update(tr=q['transform'], pid=pid, scan=d.name); share_found(); return tell(f"room found: box moved {q['moved_m']*100:.0f} cm, looked {q['looked_s']:.1f} s, waited {q['waited_s']:.1f} s")
         if not q['ok']: return tell(f"failed: only {q['used']} usable pictures")
+        if add: return add_room(d, pid)
         last.update(d=d, pid=pid, saved=False); tell(f"recorded {q['seconds']:.0f} s: {q['painted_m2']:.0f} square metres painted, {q['details']:,} details{', the video could not be saved' if q.get('no_video') else ''}")
         if '--no-open' not in sys.argv: sp.Popen(['systemd-run', '--user', '--quiet', '--collect', '/usr/lib/firefox/firefox', '--new-tab', f'file://{d}/room-3d.html'], env={k: v for k, v in os.environ.items() if k != 'ELECTRON_RUN_AS_NODE'})
     except Exception as e: tell(f'failed: {e}')
@@ -136,6 +137,18 @@ def save_room(line, box):
     if last['saved'] and n: adb('shell', f"setprop debug.roomscan.place '{n[1]} {last['d'].name} 0 0 0 0'", timeout=8)
     tell('room saved' if p.returncode == 0 else 'failed: could not save the room'); log(p.stderr)
 
+def add_room(d, pid):
+    """The recording belongs to the saved room: more of it, or in more detail. The coordinates of the room stay"""
+    f = found.get('pid') == pid and found['tr']; tell('adding it to your room, up to a minute')
+    p = sp.run(['nice', PY, HERE/'add.py', d, *(repr(float(x)) for x in ((f['turn'], *f['shift']) if f else ()))], capture_output=True, text=True, timeout=900); log(p.stdout, p.stderr); q = json.loads(p.stdout.strip().splitlines()[-1]) if p.returncode == 0 and p.stdout.strip() else {}
+    tell(f"added to your room: {q['new_m2']:.0f} square metres are new" if q.get('ok') else 'not added: '+q.get('why', 'see the log of the recorder'))
+def undo_room():
+    p = sp.run([PY, HERE/'add.py', 'undo'], capture_output=True, text=True, timeout=60); log(p.stdout, p.stderr); q = json.loads(p.stdout) if p.returncode == 0 else {}; tell('the last addition is out again' if q.get('ok') else 'failed: '+q.get('why', 'could not undo it'))
+def plan_age():
+    """Changes when the saved room does: the app then asks for the floor plan again. And how many recordings were added"""
+    try: return f"'{int((HERE/'room/room.ply').stat().st_mtime)} {len(json.loads((HERE/'room/things.json').read_text()).get('added', []))}'"
+    except (OSError, ValueError, AttributeError): return "'0 0'"
+
 def close(cur):
     for f in (cur[2], cur[1].stdin):
         try: f.close()
@@ -198,9 +211,9 @@ def follow():
             if 'scanbox ' in l: box = l
             if 'scanrec start ' in l:
                 if cur: close(cur)
-                missed = 0; app['pids'] = []; v = l.split('scanrec start ')[1].split(); find = v[5:6] == ['find']; d = new_folder(); busy.add(d)
+                missed = 0; app['pids'] = []; v = l.split('scanrec start ')[1].split(); find = v[5:6] == ['find']; add = v[5:6] == ['add']; d = new_folder(); busy.add(d)
                 args = ['find', d, serial, str(int(v[1])//1000000)] if find else ['scan', d, serial, v[3], v[4]]
-                p = sp.Popen([PY, HERE/'live.py', *args], stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(d/'error.log', 'w'), text=True); threading.Thread(target=live, args=(d, p, l.split()[2], find), daemon=True).start()
+                p = sp.Popen([PY, HERE/'live.py', *args], stdin=sp.PIPE, stdout=sp.PIPE, stderr=open(d/'error.log', 'w'), text=True); threading.Thread(target=live, args=(d, p, l.split()[2], find, add), daemon=True).start()
                 if box: (d/'box.txt').write_text(box)
                 cur = d, p, open(d/'poses.txt', 'w'), l.split()[2]; m = minutes_left(); tell('look around' if find else 'recording until you press A' if m > 30 else f'recording until you press A, but the disk is full in {m:.0f} minutes')
             if 'scanspace changed' in l: cur and jumped.add(cur[0]); moved("the headset's coordinates changed")       # newer apps only
@@ -210,6 +223,7 @@ def follow():
             if 'scanview ' in l or 'scanpoints ' in l: threading.Thread(target=view, args=(l,), daemon=True).start()
             if 'scanguard start' in l: threading.Thread(target=send_plan, daemon=True).start()       # newer apps only
             if 'scanshift ' in l: threading.Thread(target=shifted, args=(l,), daemon=True).start()
+            if 'scanroom undo' in l: threading.Thread(target=undo_room, daemon=True).start()
             if 'scanroom save' in l: threading.Thread(target=save_room, args=(l, box), daemon=True).start()
             if cur:
                 d, p = cur[:2]
