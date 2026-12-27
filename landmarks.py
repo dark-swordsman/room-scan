@@ -60,6 +60,10 @@ def build(im, O, R, lens):
     for k in range(len(im)): s.add(im[k], O[k], R[k], found[2*k:2*k+2])
     return s.solve()
 def trusted(q): return q['agree'] >= 40 and q['agree'] > 1.5*q['rival']
+def about(q):
+    """How far off the match may be, in m, for what is up to 2 m around the head; None when it is not to be trusted. The spread of
+    the fit, times 3: with that, 61 pieces of recordings shown as under 3 cm were at most 3.6 cm off, the others up to 6.3 cm"""
+    return 3*q['spread'] if trusted(q) else None
 def reproj(lens, X, O, R, e, uv): return np.linalg.norm(np.stack(project(np, [*lens, e], np.einsum('nji,nj->ni', R, X-O)), 1)-uv, axis=1)
 def yawm(a): c, s = np.cos(a), np.sin(a); return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
 def locate(A, B, lens, tol=.10):
@@ -83,7 +87,14 @@ def locate(A, B, lens, tol=.10):
     x = np.r_[a, t]
     for sc in (20, 10, 5, 5, 3, 3, 3):
         r = res(x); g = 1/(1+(r**2).sum(1)/sc**2)**2; J = np.stack([(res(x+1e-5*np.eye(4)[k])-r)/1e-5 for k in range(4)], 2); x = x-np.linalg.solve(np.einsum('n,nai,naj->ij', g, J, J)+1e-6*np.eye(4), np.einsum('n,nai,na->i', g, J, r))
-    e = np.linalg.norm(res(x), axis=1); return yawm(x[0]), x[1:], dict(matches=n, agree=int(inl.sum()), rival=int(rival), err=float(np.median(e)))
+    e = np.linalg.norm(res(x), axis=1); return yawm(x[0]), x[1:], dict(matches=n, agree=int(inl.sum()), rival=int(rival), err=float(np.median(e)), spread=spread(res, x, B['O'].mean(0), int(inl.sum())))
+def spread(res, x, at, spots):
+    """How much the answer could still move with other spots of the same quality, in m, for what is up to 2 m around the head"""
+    r = res(x); g = 1/(1+(r**2).sum(1)/9)**2; J = np.stack([(res(x+1e-5*np.eye(4)[k])-r)/1e-5 for k in range(4)], 2); H = np.einsum('n,nai,naj->ij', g, J, J)
+    C = np.linalg.pinv(H)*(np.minimum((r**2).sum(1), 900).mean()/2)*len(r)/max(spots, 1); out = []          # every spot counts once, however often it was seen
+    for d in ((2, 0), (-2, 0), (0, 2), (0, -2)):
+        q = at+np.array([d[0], 0, d[1]]); c, s = np.cos(x[0]), np.sin(x[0]); K = np.c_[[-s*q[0]+c*q[2], 0, -c*q[0]-s*q[2]], np.eye(3)]; out.append(np.sqrt(max(np.trace(K@C@K.T), 0)))
+    return float(np.mean(out))
 def read(d, fps=10, part=None):
     """pictures and head positions of a recording"""
     d = pathlib.Path(d); raw = (d/'video.mp4').read_bytes(); i = raw.find(b'#VV1NSC0PET1ME2#'); n, = struct.unpack('<I', raw[i+28:i+32]); ft = np.array(struct.unpack(f'<{n}Q', raw[i+32:i+32+8*n]))/1e9; txt = (d/'poses.txt').read_text(); rows = np.array([[float(x) for x in l.split('scanpose ')[1].split()][:17] for l in txt.splitlines() if 'scanpose ' in l]); b = re.search(r'scanrec start \d+ (\d+) (\d+)', txt); t0, t1 = (int(x)/1e9 for x in b.groups())

@@ -57,7 +57,7 @@ def live(d, p, pid, find, add=False):
         if d in jumped: return tell('failed: the headset moved its coordinates. Please do that again')
         if find:
             if not q['found']: return tell('failed: could not find the room. Is it saved, and are the lights on?')
-            found.update(tr=q['transform'], pid=pid, scan=d.name); share_found(); return tell(f"room found: box moved {q['moved_m']*100:.0f} cm, looked {q['looked_s']:.1f} s, waited {q['waited_s']:.1f} s")
+            found.update(tr=q['transform'], pid=pid, scan=d.name); share_found(); return tell(f"room found: box moved {q['moved_m']*100:.0f} cm, looked {q['looked_s']:.1f} s, waited {q['waited_s']:.1f} s{'' if q.get('about_m') is None else f", to about {q['about_m']*100:.0f} cm"}")
         if not q['ok']: return tell(f"failed: only {q['used']} usable pictures")
         if add: return add_room(d, pid)
         last.update(d=d, pid=pid, saved=False); tell(f"recorded {q['seconds']:.0f} s: {q['painted_m2']:.0f} square metres painted, {q['details']:,} details{', the video could not be saved' if q.get('no_video') else ''}")
@@ -228,7 +228,7 @@ def follow():
             if cur:
                 d, p = cur[:2]
                 if 'scanpose ' in l or 'scanrec ' in l or 'scanfov ' in l: put(cur, l)
-                if 'scanrec stop' in l: close(cur); cur = None; status != 'look around' and p.poll() is None and tell('finishing the scan')
+                if 'scanrec stop' in l: close(cur); cur = None; missed = -10**6; status != 'look around' and p.poll() is None and tell('finishing the scan')       # missed: the app shows its number until the answer is there
                 if 'scanrec cancel' in l:
                     dropped.add(d); close(cur); cur = None; p.wait(timeout=30); time.sleep(.5)
                     for x in ('poses.txt', 'box.txt', 'error.log', 'live.log', 'ffmpeg.log', 'result.log', 'video.h264'): (d/x).unlink(missing_ok=True)

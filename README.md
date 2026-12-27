@@ -43,7 +43,7 @@ The PC side is `recorder.py` (starts `live.py` for each recording), run by the u
 ### Put the piano box back after a restart (piano8 or later)
 
 1. Once: Debug > Record the whole room (floor and walls), then Mark the piano, then Debug > Save as my room. Don't restart the app in between. Saving takes about half a minute.
-2. After a restart: Debug > Find my room, and look around slowly. When it is sure, the controllers buzz and the box moves to the piano, usually within a few seconds; it gives up after 60.
+2. After a restart: Room > Find my room, and look around slowly, in all directions. From piano15 on, bars above and below the frame number show how well the room lines up: they grow from red to green, with a white mark at about 5 cm. From there on the controllers buzz once and A takes it; looking longer makes it better, and at about 2 cm it ends by itself. The search gives up after 60 seconds, or takes the best match it is sure of and warns when that may be more than 5 cm off. Older versions end when the match is good enough.
 
 If it fails, the box stays where it was. Look at more of the room, with the lights as they were when you saved it. The saved room is in `room/` (private, not in git), the one before it in `room/old/`. Each try keeps its log in `scans/<time>/live.log`.
 
@@ -63,6 +63,7 @@ For another floor, or more detail somewhere. Everything you marked stays where i
 ### Measure and correct the error
 
 - **Show the saved room** (piano11 or later): after Find my room, Debug > Show draws the saved room over the real one. Blue-green dots are details, orange dots are surfaces. Hold A and move the right controller to shift it; it follows at a quarter of the speed and turns around the controller. B saves and closes. The box moves along, and check points use the corrected place until the app restarts. The saved room itself does not change.
+- **Adjust the room** (piano15 or later): Room > Adjust shows the floor plan and everything that was marked over the real room. Touch the real corner of a marked wall or box with the front tip of the right controller and pull the trigger: the room jumps there. A second corner, far from the first, also corrects the turn, and more of them make it better. Or hold the grip and drag. The right stick turns the room or moves it up and down, which nothing else does. B saves, holding B takes the last change back.
 - **Several boxes** (piano12 or later): Find my room moves all of them. With the [room service](docs/SHARED-ROOM.md) running, other programs can see the boxes, and Room > "Cutouts from the PC" adds rectangles that were named there, such as monitors.
 - **On its own** (piano12 or later): with a saved room and the recorder running, the app looks for the room once when the first stream starts, and suggests it when the headset moved its coordinates. Room > Find my room automatically turns that off.
 - **Check points:** Debug > Touch points. Touch the same corners with the front tip of the right controller after each Find my room. The first touch of each point is the reference; later ones show how far off they are. The right stick chooses the number. From piano12 on the saved points are drawn in the room with their numbers, and a touch more than 30 cm from the saved place has to be confirmed.
@@ -106,7 +107,7 @@ Redo a scan with other settings: `.venv/bin/python scan.py scans/<time> --scale 
 3. Matched details across both eyes and several frames give the leftover clock offset, with head positions held fixed. The lens shape comes from `lens.json`.
 4. For every frame, the GPU tests 128 distances per pixel and keeps the one where the other eye and nearby frames look most alike.
 5. Each point is looked up in up to 16 nearby frames. If at least two of them agree on the distance, the average is kept.
-6. `live.py` (Find my room) recognises details instead: `landmarks.py` remembers what small spots look like and where they are, finds them again in the live video, and solves the turn and shift that puts them on the right pixels.
+6. `live.py` (Find my room) recognises details instead: `landmarks.py` remembers what small spots look like and where they are, finds them again in the live video, and solves the turn and shift that puts them on the right pixels. How far off that may be (`landmarks.about`) comes from how much the answer could still move with other spots of the same quality, times 3. Compared with full recordings of the same room, 61 short pieces that were shown as under 3 cm were at most 3.6 cm off, and the others up to 6.3 cm. It says nothing about a room that was rearranged, or about the scan itself.
 7. `match.py`, for whole scans, tries every turn and shift at once on the GPU and counts overlapping cells, then slides the surfaces together. It only turns around the vertical, because the headset knows which way is down.
 
 ## Check and fix
