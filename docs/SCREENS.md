@@ -5,10 +5,10 @@ Your monitors appear at fixed places in the room while you stand in a zone, and 
 ## Use it
 
 1. Stand where you want the screens. **Room > Screen zone where I am** makes a zone of 1.4 x 1.4 m around you. Change its size with Edit, like any other shape.
-2. Press **Arrange** at the zone. All monitors appear in front of you, and the menu closes. Grab them with the grip as usual in WayVR: move, turn, resize, or switch off those you don't want here. Each change is saved about half a second after you let go.
+2. Press **Arrange** at the zone. All monitors appear in front of you, and the menu closes. Other WayVR windows, like whisper, can be switched on and placed, too. Grab them with the grip as usual in WayVR: move, turn, resize, or switch off those you don't want here. Each change is saved about half a second after you let go.
 3. Back on the Room page, press **Finished**. That's all: from now on they show up when you walk in and go when you walk out.
 
-**Arrange** again changes them later. **Forget their places** starts over. Switching the zone off keeps the places but shows nothing.
+**Arrange** again changes them later. So does WayVR's own edit mode while you are inside: what you change there is saved, too. Moves without either only last until you leave. **Forget their places** starts over. Switching the zone off keeps the places but shows nothing.
 
 While you arrange, the screens stay even if you leave the zone. You count as inside after 0.4 seconds, and as outside after 0.8 seconds more than 20 cm from the zone. Several zones can each have their own screens.
 

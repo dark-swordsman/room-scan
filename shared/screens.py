@@ -67,7 +67,7 @@ class Screens:
     """One turn: where is the head, what should WayVR show. No clock of its own, so tests need no waiting"""
     REST = .6                                    # s a screen must rest before its new place is saved
     LOST = 3                                     # s after which an unknown position ends it
-    def __init__(s, ctl, layouts, say=print): s.ctl, s.layouts, s.say = ctl, layouts, say; s.seen = Zones(); s.zone = s.arranging = s.dismissed = s.space = s.lost = None; s.at = {}; s.moved = None; s.first = True; s.status = 'starting', None
+    def __init__(s, ctl, layouts, say=print): s.ctl, s.layouts, s.say = ctl, layouts, say; s.seen = Zones(); s.zone = s.arranging = s.dismissed = s.space = s.lost = None; s.at = {}; s.moved = None; s.edited = False; s.first = True; s.status = 'starting', None
     def request(s, what, zone):
         if what == 'arrange': s.arranging = zone; s.dismissed = None; s.say(f'arranging {zone}')
         elif what == 'done' and s.arranging: s.save_now = True; s.say('arranged')
@@ -76,7 +76,7 @@ class Screens:
     def show(s, zone, edit):
         l = s.layouts.all.get(zone); c = 'room-set show'+(' --edit' if edit else '')
         return s.ctl.ask(c+(" '"+json.dumps([to_wayvr(s.space, n, w) for n, w in l.items()])+"'" if l else ''))
-    def leave(s): s.zone, s.moved = None, None; return s.ctl.ask('room-set leave')
+    def leave(s): s.zone, s.moved, s.edited = None, None, False; return s.ctl.ask('room-set leave')
     def turn(s, state, now):
         if state: s.layouts.use(state['room'] and state['room']['id'], s.headset); s.headset = state['position']['spaces'].get('headset_stage')
         try: now_there, head = s.ctl.ask('room-set get')
@@ -109,20 +109,22 @@ class Screens:
             if want: s.show(want, bool(s.arranging)); s.zone, s.moved = want, None; s.at = dict(s.layouts.all.get(want, {}))
             s.say(f"screens of {want}" if want else 'normal WayVR'); s.save_now = s.save_now and bool(s.arranging)
         elif s.zone:
-            if s.arranging and now_there['visible']: s.keep({o['name']: to_room(old or space, o) for o in now_there['overlays']}, now)
+            edit = now_there['edit']; s.edited = not s.arranging and (s.edited or edit)      # WayVR's own edit mode counts as arranging, too
+            if (s.arranging or s.edited) and now_there['visible']:
+                s.keep({o['name']: to_room(old or space, o) for o in now_there['overlays']}, now, s.save_now or s.edited and not edit, bool(s.arranging) or edit); s.edited = s.edited and edit
             if s.save_now: s.arranging, s.save_now = None, False; s.show(s.zone, False)
-            elif jumped and s.layouts.all.get(s.zone): s.show(s.zone, bool(s.arranging))
+            elif jumped and s.layouts.all.get(s.zone): s.show(s.zone, bool(s.arranging) or edit)
             elif s.arranging and not now_there['edit'] and now_there['visible']: s.show(s.zone, True) if s.layouts.all.get(s.zone) else None
         s.status = ('arranging', s.arranging) if s.arranging else ('inside', s.zone) if s.zone else ('outside', None)
-    def keep(s, l, now):
+    def keep(s, l, now, at_once, edit):
         """Save what the user arranged, once it rests"""
         old = s.layouts.all.get(s.zone, {})
         if same(l, old): s.moved = None; return
-        if s.save_now: pass
+        if at_once: pass
         elif not s.moved or not same(l, s.moved[0]): s.moved = l, now; return
         elif now-s.moved[1] < s.REST: return
         fresh = l.keys()-old.keys(); s.layouts.put(s.zone, l); s.moved = None; s.say(f"{s.zone}: saved {', '.join(sorted(l)) or 'nothing'}")
-        if fresh: s.show(s.zone, True)           # from now on fixed in the room, also if WayVR had tied it to something else
+        if fresh: s.show(s.zone, edit)           # from now on fixed in the room, also if WayVR had tied it to something else
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('--wayvrctl', default='wayvrctl'); a.add_argument('--layouts', default=HERE/'room/screens'); o = a.parse_args()
     now, todo = {}, queue.Queue(); w = Screens(Ctl(o.wayvrctl), Layouts(o.layouts), lambda t: print(t, flush=True))

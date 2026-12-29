@@ -43,6 +43,13 @@ class Zones(unittest.TestCase):
     def test_arranging_from_outside_and_switching_one_off(s):
         s.go(3); s.w.request('arrange', 'screens-11'); s.go(3); s.assertTrue(s.v.edit); del s.v.over['DP-2']; s.go(3); s.w.request('done', 'screens-11'); s.go(3); s.assertFalse(s.v.present, 'not inside'); s.go(0); s.assertEqual(list(s.v.over), ['DP-1'])
     def test_last_change_right_before_done(s): s.arrange(); s.w.request('arrange', 'screens-11'); s.go(0, .6); p = some_pose(); s.move('DP-1', p); s.w.request('done', 'x'); s.go(0, .4); s.go(3); s.go(0); near(s, s.at('DP-1'), p)
+    def test_edit_mode_of_wayvr(s):
+        s.arrange(); p = some_pose(); s.move('DP-1', p); s.go(0); s.go(3); s.go(0); near(s, s.at('DP-1'), s.place)       # moved without it: only for now
+        s.v.edit = True; s.go(0, .4); s.move('DP-1', p); s.move('whisper', p); s.v.edit = False; s.go(0, .4); s.assertFalse(s.v.edit); s.go(3); s.go(0); near(s, s.at('DP-1'), p); near(s, s.at('whisper'), p)
+        s.v.edit = True; q = some_pose(); s.move('DP-1', q); s.go(0); s.assertTrue(s.v.edit, 'it does not end by itself'); s.go(3); s.go(0); near(s, s.at('DP-1'), q)       # walked out while editing
+    def test_edit_mode_hidden_and_found_again(s):
+        s.arrange(); s.v.edit = True; s.go(0, .4); p = some_pose(); s.move('DP-1', p); s.v.visible = False; s.v.edit = False; s.go(0); s.v.visible = True; s.go(0); near(s, s.w.layouts.all['screens-11']['DP-1']['pose'], p)
+        s.v.edit = True; s.go(0); s.space = some_pose(True); s.go(0); s.assertTrue(s.v.edit); near(s, s.at('DP-1'), p)
     def test_room_found_elsewhere(s): s.arrange(); s.space = some_pose(True); s.go(0); near(s, s.at('DP-1'), s.place)
     def test_found_again_while_arranging(s):
         s.arrange(); s.w.request('arrange', 'screens-11'); s.go(0); s.space = some_pose(True); s.go(0); s.w.request('done', 'x'); s.go(0); near(s, s.at('DP-1'), s.place)
