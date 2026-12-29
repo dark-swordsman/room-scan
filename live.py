@@ -128,17 +128,16 @@ class Stream:
     def report(s, used, lag): s.note(f'{s.seen} pictures, {s.unread} without a readable number, {s.late} without a head position, {used} used, {s.behind} times behind; delay from arrival to done {np.median(lag)*1000 if lag else 0:.0f} ms')
 def eyes(red): return np.ascontiguousarray(np.stack([red[:, :w], red[:, w:]]))
 PATIENCE = 8                                # seconds, for apps without a meter: after that any trusted match has to do
-def enough(answers, looked, meter, asked, fine=FINE):
-    """Stop by itself? Every new picture helps, and with a meter the user can take the match before that. asked: the user started the
-    search. Nobody waits for a perfect one at the start of a stream"""
+def enough(answers, looked, meter, fine=FINE):
+    """Stop by itself? Every new picture helps, and with a meter the user can take the match before that. The search
+    at the start of a stream is no different: a short look gets the turn wrong, 1.5 degrees or 18 cm at the other end of the room (2026-12-29)"""
     if len(answers) < 2 or not all(landmarks.trusted(a[4]) for a in answers[-2:]) or np.linalg.norm(answers[-1][3]-answers[-2][3]) >= .02: return False
     off = landmarks.about(answers[-1][4])
-    return off <= fine or (off <= GOOD and (not meter or (not asked and looked > 5))) or (not meter and looked > PATIENCE)
+    return off <= fine or (off <= GOOD and not meter) or (not meter and looked > PATIENCE)
 def do_find(folder, serial, ident, note, say):
     s = Stream(folder, serial, 8, 25_000_000, note); sh = sp.Popen(['adb', '-s', serial, 'shell'], stdin=sp.PIPE, stdout=sp.DEVNULL, stderr=sp.DEVNULL, text=True)
     things = json.loads((find.ROOM/'things.json').read_text()); box = things['piano']; at = np.array(box['origin'] if box else [0., 0, 0]); room = dict(np.load(find.ROOM/'spots.npz')); spots = landmarks.Spots(s.lens); note('ready')
     answers = []; job = None; result = None; lag = []; used = k = 0; first = None; el = 0; over = False
-    def asked(): return s.window[1]-s.window[0] > 30e9                                     # the search at the start of a stream is shorter
     def tell_match(q):
         if over: return
         off = landmarks.about(q); sh.stdin.write(f"setprop debug.roomscan.match '{ident} {-1 if off is None else max(1, round(off*1000))}'\n"); sh.stdin.flush()
@@ -152,12 +151,12 @@ def do_find(folder, serial, ident, note, say):
         el = (t-first)/1e9; k += 1
         if wanted(k-1): spots.add(eyes(red), O, R); used += 1; lag.append(time.time()-wall)
         if job is None or not job.is_alive():
-            if enough(answers, el, s.meter, asked(), s.fine): result = answers[-1]; break
+            if enough(answers, el, s.meter, s.fine): result = answers[-1]; break
             if el > 1.2: job = threading.Thread(target=attempt, args=(copy(spots), el), daemon=True); job.start()
     if s.cancelled: return s.close()
     if result is None and answers and s.meter and landmarks.trusted(answers[-1][4]) and landmarks.about(answers[-1][4]) <= GOOD: result = answers[-1]      # what the user saw. The next calculation may take longer than the app waits
     if result is None and job: job.join()
-    if result is None and enough(answers, el, s.meter, asked(), s.fine): result = answers[-1]
+    if result is None and enough(answers, el, s.meter, s.fine): result = answers[-1]
     if result is None and used > 3:                                                        # time is up: one last try with everything
         attempt(spots, el)
         result = next((a for a in reversed(answers) if landmarks.trusted(a[4]) and (a is answers[-1] or landmarks.about(a[4]) <= GOOD)), None)        # what the user took must not get lost
