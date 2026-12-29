@@ -10,6 +10,7 @@ Lets other programs on the PC know where your real room is, and what is in it. T
 | `recorder.py` | Tells the service about each Find my room, each correction by hand, and whether the headset app still runs. Without the service it works as before |
 | `python3 -m shared.client` | Look and edit from a terminal |
 | `python3 -m shared.zones` | Trigger zones: switch WayVR sets, start and stop programs, run scripts. Only logs until you turn it on. [TRIGGERS.md](TRIGGERS.md) |
+| `python3 -m shared.screens` | Screen zones: your monitors at fixed places while you are inside. Needs our WayVR. [SCREENS.md](SCREENS.md) |
 | `python3 -m shared.mocap` | Records head, hands, trackers and buttons, or passes them on live. [MOCAP.md](MOCAP.md) |
 | `python3 -m shared.wayvr_pin` | Prototype: WayVR windows on real things |
 | `examples/read_room.py` | Example to copy into your own program |

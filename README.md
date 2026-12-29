@@ -86,7 +86,7 @@ Newer versions of the app can draw dots on real surfaces near you, boundaries th
 
 A small local service can share the room's position and named things (monitors, zones) with overlays and other programs: [docs/SHARED-ROOM.md](docs/SHARED-ROOM.md), format in [docs/ROOM-FORMAT.md](docs/ROOM-FORMAT.md). Optional and local only.
 
-On top of it: [trigger zones](docs/TRIGGERS.md) that switch overlay layouts or start programs when you walk into a part of the room, and a [motion recorder](docs/MOCAP.md) for head, hands, trackers and buttons with an import for Blender.
+On top of it: [trigger zones](docs/TRIGGERS.md) that switch overlay layouts or start programs when you walk into a part of the room, [screen zones](docs/SCREENS.md) that show your monitors there, and a [motion recorder](docs/MOCAP.md) for head, hands, trackers and buttons with an import for Blender.
 
 ### Make a finished recording more accurate
 

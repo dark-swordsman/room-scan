@@ -2,6 +2,8 @@
 
 Something happens when your head or a hand enters, leaves or stays in a part of the room: switch to another WayVR set, start or stop a program, run a script, or tell another program. As shipped it **only writes to a log**.
 
+For monitors that appear where you stand, use [screen zones](SCREENS.md) instead: they are set up in the headset.
+
 ## Set up
 
 1. The [shared room service](SHARED-ROOM.md) must run and know the PC's space (its `--openxr` option). Use Find my room in the headset.

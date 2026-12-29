@@ -4,6 +4,7 @@ screen while it is shown, and hands it to live.py. Runs as the user service room
 --no-open: don't open the finished scan in Firefox."""
 import json, pathlib, os, queue, re, shlex, shutil, signal, subprocess as sp, sys, threading, time
 import boxes, share
+from shared import client
 HERE = pathlib.Path(__file__).resolve().parent; APP = 'org.meumeu.wivrn.pianobox'
 status = 'ready'; serial = None; QUEST = os.environ.get('QUEST_SERIAL')
 def log(*m): print(*m, flush=True)
@@ -19,7 +20,7 @@ def tell(text):
     status = text; log('status:', text); beat()
 def beat():
     text = re.sub(r"[^\w .,:%-]", '', status)[:75]
-    try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; setprop debug.roomscan.state "$(date +%s) {app.get("listening") and saved_room() or "-"} {found.get("pid") or "-"}"; setprop debug.roomscan.plan {plan_age()}; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
+    try: out = adb('shell', f'setprop debug.roomscan "$(date +%s) {text}"; setprop debug.roomscan.state "$(date +%s) {app.get("listening") and saved_room() or "-"} {found.get("pid") or "-"}"; setprop debug.roomscan.plan {plan_age()}; setprop debug.roomscan.screens "{screens_text()}"; echo "boot-$(cat /proc/sys/kernel/random/boot_id)"; pidof {APP}', timeout=8).stdout.split()
     except (sp.TimeoutExpired, TypeError): return
     if out: app['boot'] = out[0][5:13]; app['answer'] = time.monotonic(); app['pids'] = (app.get('pids', [])+[out[1] if len(out) > 1 else None])[-2:]; share.headset(run(out[1]) if len(out) > 1 else None, app.get('height'))
 def saved_room():
@@ -88,6 +89,23 @@ def things(l):
         q = json.loads(l.split('scanthings ', 1)[1])
         if q['room'] == saved_room(): share.boxes(q['room'], boxes.to_things(q['boxes']))
     except (ValueError, KeyError, TypeError, IndexError) as e: log('boxes not shared:', e)
+def zones(l):
+    """Screen zones: where they are, and what the user wants to do with one (arrange, done, clear)"""
+    try:
+        if 'scanscreens ' in l: what, i = l.split('scanscreens ', 1)[1].split()[:2]; return share.screens(what, f'screens-{int(i)}')
+        q = json.loads(l.split('scanzones ', 1)[1])
+        if q['room'] == saved_room(): share.zones(q['room'], boxes.to_zones(q['zones']))
+    except (ValueError, KeyError, TypeError, IndexError) as e: log('zones not shared:', e)
+screens = {}                               # what shared.screens said last
+def follow_screens():
+    for m in client.follow(events=True):
+        if m and m.get('event') == 'trigger' and m['name'] == 'screens-state':
+            new = m.get('when', ''), m.get('zone', '-').removeprefix('screens-'); old = screens.get('is'); screens.update(at=time.time(), new=new)
+            if new != old and serial and re.fullmatch(r'[a-z-]+ [\d-]+', ' '.join(new)): screens['is'] = new; tell_screens()
+def screens_text(): return f"{int(screens.get('at', 0))} {' '.join(screens.get('is', ('-', '-')))}"
+def tell_screens():
+    try: adb('shell', f"setprop debug.roomscan.screens '{screens_text()}'", timeout=8)
+    except sp.TimeoutExpired: screens.pop('is', None)
 def give_rects(number):
     try: r = boxes.from_rects(share.ask(op='get', timeout=3)['things'])[:8]
     except (OSError, ValueError) as e: log('no rectangles:', e); r = None
@@ -220,6 +238,7 @@ def follow():
             if 'scanheight ' in l: app['height'] = float(l.split('scanheight ')[1].split()[0])      # newer apps only
             if 'scanpoint ' in l or 'scanadjust ' in l: threading.Thread(target=checks, args=(l,), daemon=True).start()
             if 'scanthings ' in l: threading.Thread(target=things, args=(l,), daemon=True).start()
+            if 'scanzones ' in l or 'scanscreens ' in l: threading.Thread(target=zones, args=(l,), daemon=True).start()
             if 'scanview ' in l or 'scanpoints ' in l: threading.Thread(target=view, args=(l,), daemon=True).start()
             if 'scanguard start' in l: threading.Thread(target=send_plan, daemon=True).start()       # newer apps only
             if 'scanshift ' in l: threading.Thread(target=shifted, args=(l,), daemon=True).start()
@@ -242,6 +261,7 @@ def follow():
 if __name__ == '__main__':
     signal.signal(signal.SIGTERM, stop)
     threading.Thread(target=heartbeat, daemon=True).start()
+    threading.Thread(target=follow_screens, daemon=True).start()
     while not ending:
         try:
             serial = find()

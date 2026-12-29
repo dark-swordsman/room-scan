@@ -1,0 +1,12 @@
+[Unit]
+Description=Monitors at fixed places while inside a screen zone (room-scan)
+After=room-reference.service
+
+[Service]
+WorkingDirectory=%h/Projects/room-scan
+ExecStart=/usr/bin/python3 -m shared.screens --wayvrctl %h/.local/lib/wayvr-room/wayvrctl
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
